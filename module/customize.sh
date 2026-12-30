@@ -21,7 +21,7 @@ done
 if [ -n "$OLD" ]; then
   # 旧权重加载后会覆盖新策略。只复用同一基础模型的状态，另存上一版用于回退。
   if [ -f "$OLD/state/ai/live.bin" ] || [ -f "$OLD/state/ai/state.txt" ] ||
-     [ -f "$OLD/state/ai/profiles.bin" ]; then
+     [ -f "$OLD/state/ai/profiles.bin" ] || [ -f "$OLD/state/ai/stable.bin" ]; then
     if cmp -s "$OLD/ai/policy.txt" "$MODPATH/ai/policy.txt"; then
       _dest="$MODPATH/state/ai"
       ui_print "  沿用 FreqMind 训练进度"
@@ -30,7 +30,7 @@ if [ -n "$OLD" ]; then
       ui_print "  基础模型已更新，旧进度备份到 state/ai-previous"
     fi
     mkdir -p "$_dest" || abort "! 无法创建训练目录"
-    for _f in live.bin replay.bin state.txt profiles.bin; do
+    for _f in live.bin stable.bin replay.bin state.txt profiles.bin; do
       [ -f "$OLD/state/ai/$_f" ] || continue
       cp -f "$OLD/state/ai/$_f" "$_dest/$_f" || abort "! 无法保留训练进度"
     done
@@ -40,7 +40,7 @@ if [ -n "$OLD" ]; then
   fi
   if [ -d "$OLD/state/ai-previous" ] && [ ! -d "$MODPATH/state/ai-previous" ]; then
     mkdir -p "$MODPATH/state/ai-previous" || abort "! 无法保留训练备份"
-    for _f in live.bin replay.bin state.txt profiles.bin policy.txt; do
+    for _f in live.bin stable.bin replay.bin state.txt profiles.bin policy.txt; do
       [ -f "$OLD/state/ai-previous/$_f" ] || continue
       cp -f "$OLD/state/ai-previous/$_f" "$MODPATH/state/ai-previous/$_f" || abort "! 无法保留训练备份"
     done

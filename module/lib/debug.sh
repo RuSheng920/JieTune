@@ -62,7 +62,7 @@ debug_record() {
         db_key=${db_pair%%=*}
         db_val=${db_pair#*=}
         case "$db_key" in
-          cpu_util_pct|gpu_util_pct|cpu_temp_decic|gpu_temp_decic|battery_pct|battery_temp_decic|charging|mem_pressure|io_pressure|cpu_pressure|raw_cpu|raw_gpu|train|train_samples|adam_t|profile_samples|context_deferred|hot_streak|cooldown) ;;
+          cpu_util_pct|gpu_util_pct|cpu_temp_decic|gpu_temp_decic|battery_pct|battery_temp_decic|charging|mem_pressure|io_pressure|cpu_pressure|raw_cpu|raw_gpu|train|train_samples|adam_t|profile_samples|context_deferred|hot_streak|cooldown|scene|invalid_samples|explorations|rollbacks|lr_nano|eps_ppm|td_milli|reward_milli|prev_cpu_pct|prev_gpu_pct|cpu_ratio_pct|gpu_ratio_pct) ;;
           *) continue ;;
         esac
         is_uint "${db_val#-}" || continue
@@ -79,6 +79,14 @@ debug_record() {
         read -r db_v < "$db_policy/scaling_${db_node}_freq" || :
         is_uint "$db_v" && db_row="$db_row cpu${db_num}_${db_node}_khz=$db_v"
       done
+    done
+    # Battery readings are whole-device observations. Keep the raw sign.
+    for db_node in current_now voltage_now; do
+      db_v=
+      if [ -r "/sys/class/power_supply/battery/$db_node" ]; then
+        read -r db_v < "/sys/class/power_supply/battery/$db_node" || :
+        is_uint "${db_v#-}" && db_row="$db_row battery_$db_node=$db_v"
+      fi
     done
     db_v=
     read -r db_v < "${KGSL:-/nonexistent}/gpuclk" || :

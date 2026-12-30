@@ -140,7 +140,8 @@ def release(work):
                                          sha256=digest,logSha256=log_digest,logFile=log_archive.name))
     update = save("update.json",dict(version=tag,versionCode=code,zipUrl=base+archive.name,changelog=base+"changelog.md"))
     notes = OUT/"changelog.md"
-    notes.write_text(f"## JieTune · 洁律 {tag}\n\n- [管理端 {app}](https://github.com/{APP}/releases/tag/{app})\n"
+    release_notes = (ROOT/"RELEASE_NOTES.md").read_text(encoding="utf-8").strip()
+    notes.write_text(f"## JieTune · 洁律 {tag}\n\n{release_notes}\n\n- [管理端 {app}](https://github.com/{APP}/releases/tag/{app})\n"
                      f"- [FreqMind {model}](https://github.com/{MODEL}/releases/tag/{model})\n\n"
                      f"### 版本选择（二选一刷入并重启）\n\n"
                      f"两个包模块 ID 均为 \x60freqforge\x60，不能同时安装，可直接互相覆盖刷入。\n\n"

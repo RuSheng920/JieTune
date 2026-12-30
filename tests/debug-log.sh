@@ -47,7 +47,7 @@ AIBIN=debug_mock_model
 debug_mock_model() {
   [ "${FREQFORGE_HINTS:-}" = 1 ] || return 1
   case "${FREQFORGE_DEBUG:-0}" in
-    1) echo "80 75 0 cpu_util_pct=70 gpu_util_pct=42 app=$fg battery_pct=85 charging=0 train=1 io_pressure=-1" ;;
+    1) echo "80 75 0 cpu_util_pct=70 gpu_util_pct=42 app=$fg battery_pct=85 charging=0 train=1 io_pressure=-1 lr_nano=2000 td_milli=170 prev_cpu_pct=75 scene=2" ;;
     *) echo '80 75 0' ;;
   esac
 }
@@ -61,7 +61,7 @@ debug_cli on >/dev/null
 expect_status 1
 ai_step daemon
 debug_record
-for expected in cpu_util_pct=70 gpu_util_pct=42 cpu4_cur_khz=1600000 cpu4_max_khz=2100000 gpu_cur_hz=400000000 io_pressure=-1; do
+for expected in cpu_util_pct=70 gpu_util_pct=42 cpu4_cur_khz=1600000 cpu4_max_khz=2100000 gpu_cur_hz=400000000 io_pressure=-1 lr_nano=2000 td_milli=170 prev_cpu_pct=75 scene=2; do
   grep -Fq "$expected" "$trace"
 done
 if grep -Fq "$fg" "$trace"; then exit 1; fi
