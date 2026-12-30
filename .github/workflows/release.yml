@@ -1,0 +1,26 @@
+name: JieTune release
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '8,23,38,53 * * * *'
+  push:
+    branches: [main]
+    paths: ['module/**', 'release.py', '.github/workflows/release.yml']
+permissions:
+  contents: write
+concurrency:
+  group: jietune-release
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Publish when module or stable components change
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 release.py
