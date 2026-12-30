@@ -1,0 +1,75 @@
+#!/system/bin/sh
+# JieTune · 洁律 v1.0 — 以 D3QN 小模型为核心的 CPU/GPU 自适应调频模块
+# 入口只负责定位与载入 lib/*.sh，具体逻辑按层拆到 lib：
+#   common.sh   配置/日志/锁/前台探测
+#   ledger.sh   节点账本与恢复
+#   hw.sh       节点探测/角色判定/百分比封顶
+#   ai.sh       D3QN 模型接入与模型卡校验
+#   daemon.sh   守护主循环与启停
+#   commands.sh CLI 命令与状态输出
+# 纯 POSIX sh，无外部二进制依赖（ai 模式调用 bin/freqmindd）。
+
+VERSION="1.0"
+SELF="$0"
+case "$SELF" in */*) ;; *) SELF="$PWD/$SELF" ;; esac
+BINDIR=$(cd "${SELF%/*}" 2>/dev/null && pwd) || exit 1
+SELF="$BINDIR/${SELF##*/}"
+MODDIR=${BINDIR%/bin}
+[ "$MODDIR" = "$BINDIR" ] && MODDIR=$(cd "$BINDIR/.." && pwd)
+LIBDIR="$MODDIR/lib"
+
+CONF="$MODDIR/config.conf"
+MODES="$MODDIR/modes.conf"
+GAMES="$MODDIR/games.txt"
+POLICIES="$MODDIR/apps.policy"
+AIBIN="$BINDIR/freqmindd"
+AI_POLICY="$MODDIR/ai/policy.txt"
+AI_CARD="$MODDIR/ai/model.json"
+RUN="$MODDIR/run"
+STATE="$MODDIR/state"
+LEDGER="$STATE/ledger"
+LOG="$MODDIR/freqforge.log"
+LOCKDIR="$RUN/daemon.lock"
+CFGLOCK="$RUN/cfg.lock"
+
+CPUFREQ=/sys/devices/system/cpu/cpufreq
+KGSL=/sys/class/kgsl/kgsl-3d0
+WALT_NODE=/proc/sys/walt/sched_high_perf_cluster_freq_cap
+LOG_LINES=0
+BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+[ -n "$BOOT_ID" ] || BOOT_ID=unknown
+
+for _lib in common ledger hw ai daemon commands; do
+  if [ ! -f "$LIBDIR/$_lib.sh" ]; then
+    printf 'ERR: 缺少模块文件 %s\n' "$LIBDIR/$_lib.sh" >&2
+    exit 1
+  fi
+  . "$LIBDIR/$_lib.sh"
+done
+unset _lib
+
+case "${1:-}" in
+  run) cmd_run ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  modes) cmd_modes ;;
+  mode) cmd_set_mode "${2:-}" ;;
+  on) cmd_on ;;
+  off) cmd_off ;;
+  restore) cmd_restore ;;
+  ai) cmd_ai "${2:-status}" ;;
+  fg) cmd_fg ;;
+  nodes) cmd_nodes ;;
+  set) cmd_set "${2:-}" "${3:-}" ;;
+  log) cmd_log "${2:-}" ;;
+  policies) cmd_policies ;;
+  policy-set) cmd_policy_set "${2:-}" "${3:-}" ;;
+  policy-del) cmd_policy_del "${2:-}" ;;
+  games) cmd_games ;;
+  game-add) cmd_game_add "${2:-}" ;;
+  game-del) cmd_game_del "${2:-}" ;;
+  apps) cmd_apps ;;
+  version) echo "freqforge $VERSION" ;;
+  help|-h|--help|'') usage ;;
+  *) usage >&2; exit 1 ;;
+esac

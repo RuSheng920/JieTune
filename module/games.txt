@@ -1,0 +1,19 @@
+# 游戏白名单：前台时切换到 GAME_MODE（默认 turbo）
+com.tencent.tmgp.sgame
+com.tencent.tmgp.pubgmhd
+com.tencent.tmgp.cf
+com.tencent.tmgp.cod
+com.tencent.ig
+com.tencent.lolm
+com.miHoYo.Yuanshen
+com.miHoYo.hkrpg
+com.miHoYo.Nap
+com.hypergryph.arknights
+com.hypergryph.endfield
+com.kurogame.mingchao
+com.netease.l22
+com.netease.dwrg
+com.mojang.minecraftpe
+com.riotgames.league.wildrift
+com.supercell.brawlstars
+com.dts.freefireth

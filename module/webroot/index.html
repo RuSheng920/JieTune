@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>JieTune · 洁律 · 启动</title>
+<style>
+:root{--bg:#0a0d12;--card:#131922;--line:#232d3a;--fg:#e9eff7;--sub:#8698ae;--acc:#4c9dff;--ok:#2fd27a;--bad:#ff5a6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{background:radial-gradient(120% 80% at 50% 0%,#142033 0%,#0a0d12 62%);color:var(--fg);
+  font:15px/1.6 -apple-system,"HarmonyOS Sans SC","MiSans","Noto Sans SC",system-ui,sans-serif;
+  display:flex;align-items:center;justify-content:center;padding:28px 22px;min-height:100%}
+.box{width:100%;max-width:420px;text-align:center}
+.logo{width:76px;height:76px;margin:0 auto 18px;border-radius:22px;background:var(--card);
+  border:1px solid var(--line);display:flex;align-items:center;justify-content:center;gap:5px;
+  box-shadow:0 18px 50px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06)}
+.logo i{display:block;width:8px;border-radius:4px;background:var(--acc);animation:pulse 1.6s ease-in-out infinite}
+.logo i:nth-child(1){height:22px;animation-delay:0s}
+.logo i:nth-child(2){height:38px;background:var(--ok);animation-delay:.2s}
+.logo i:nth-child(3){height:16px;animation-delay:.4s}
+.logo i:nth-child(4){height:30px;animation-delay:.6s}
+@keyframes pulse{0%,100%{transform:scaleY(.55);opacity:.55}50%{transform:scaleY(1);opacity:1}}
+h1{font-size:21px;margin:0 0 6px;letter-spacing:.4px;font-weight:650}
+p{margin:0;color:var(--sub);font-size:13px}
+.state{margin:22px 0 20px;font-size:13px;color:var(--sub);min-height:20px}
+.state.ok{color:var(--ok)}
+.state.bad{color:var(--bad)}
+.btn{display:block;width:100%;padding:14px;border-radius:14px;border:0;font:inherit;font-weight:650;
+  font-size:16px;background:var(--acc);color:#06101f;cursor:pointer;transition:transform .12s,opacity .12s}
+.btn:active{transform:scale(.985)}
+.btn.ghost{background:var(--card);color:var(--fg);border:1px solid var(--line);font-weight:500;font-size:14px;padding:11px;margin-top:10px}
+.hide{display:none}
+.log{margin-top:16px;text-align:left;background:#070a0e;border:1px solid var(--line);border-radius:12px;
+  padding:10px 12px;font:11.5px/1.55 ui-monospace,Menlo,Consolas,monospace;color:#9fb0c4;
+  max-height:170px;overflow:auto;white-space:pre-wrap;word-break:break-all;display:none}
+.log.show{display:block}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="logo"><i></i><i></i><i></i><i></i></div>
+  <h1>JieTune · 洁律</h1>
+  <p>正在唤起 JieTune · 洁律 应用…</p>
+  <div class="state" id="state">连接中</div>
+  <button class="btn" id="open">打开 JieTune · 洁律</button>
+  <button class="btn ghost" id="install">重新安装模块内置 APK</button>
+  <div class="log" id="log"></div>
+</div>
+<script>
+(function () {
+  var MOD = "/data/adb/modules/freqforge";
+  var APK = MOD + "/app/FreqForge.apk";
+  var PKG = "com.freqforge";
+  var ACT = PKG + "/.MainActivity";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var stateEl = $("state"), logEl = $("log");
+  var queue = Promise.resolve();
+
+  function setState(t, cls) { stateEl.textContent = t; stateEl.className = "state" + (cls ? " " + cls : ""); }
+  function log(t) { logEl.className = "log show"; logEl.textContent += (logEl.textContent ? "\n" : "") + t; logEl.scrollTop = logEl.scrollHeight; }
+
+  function sh(cmd) {
+    var job = queue.then(function () {
+      return new Promise(function (resolve) {
+        if (!window.ksu || typeof ksu.exec !== "function") { resolve({ code: -1, out: "", err: "无 KernelSU WebUI 环境" }); return; }
+        var name = "fg" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        var timer = setTimeout(function () { delete window[name]; resolve({ code: -2, out: "", err: "超时" }); }, 20000);
+        window[name] = function (code, out, err) {
+          clearTimeout(timer); delete window[name];
+          resolve({ code: code, out: (out || "").trim(), err: (err || "").trim() });
+        };
+        try { ksu.exec(cmd, "{}", name); }
+        catch (e) { clearTimeout(timer); delete window[name]; resolve({ code: -1, out: "", err: String(e) }); }
+      });
+    });
+    queue = job.then(function () {}, function () {});
+    return job;
+  }
+
+  function isInstalled() {
+    return sh("pm list packages " + PKG).then(function (r) {
+      return r.out.split("\n").some(function (l) { return l.trim() === "package:" + PKG; });
+    });
+  }
+
+  var LAUNCHERS = [
+    "am start --user 0 -n " + ACT,
+    "cmd activity start-activity --user 0 -n " + ACT,
+    "monkey -p " + PKG + " -c android.intent.category.LAUNCHER 1",
+    "su 2000 -c 'am start --user 0 -n " + ACT + "'"
+  ];
+
+  function launch() {
+    var i = 0;
+    function step() {
+      if (i >= LAUNCHERS.length) return Promise.resolve(false);
+      var cmd = LAUNCHERS[i++];
+      return sh(cmd).then(function (r) {
+        var txt = (r.out + " " + r.err).toLowerCase();
+        log("$ " + cmd + " -> " + r.code + (r.out ? " | " + r.out.split("\n")[0] : "") + (r.err ? " | " + r.err.split("\n")[0] : ""));
+        if (r.code === 0 && txt.indexOf("error") < 0 && txt.indexOf("denial") < 0 && txt.indexOf("exception") < 0) return true;
+        return step();
+      });
+    }
+    return step();
+  }
+
+  function installApk() {
+    return sh("pm install -r " + APK).then(function (r) {
+      log("$ pm install -r " + APK + " -> " + r.code + " | " + (r.out || r.err).split("\n").slice(-1)[0]);
+      return r.code === 0 && (r.out + r.err).indexOf("Success") >= 0;
+    });
+  }
+
+  function boot() {
+    if (!window.ksu) { setState("当前环境不支持 WebUI，请直接打开桌面上的 JieTune · 洁律", "bad"); return; }
+    setState("检查应用…");
+    isInstalled().then(function (ok) {
+      if (ok) return true;
+      log("未检测到 " + PKG + "，安装内置 APK…");
+      setState("安装 JieTune · 洁律 应用…");
+      return installApk();
+    }).then(function (ok) {
+      if (!ok) {
+        setState("应用未安装，请点下方按钮安装", "bad");
+        return false;
+      }
+      setState("正在唤起应用…");
+      return launch().then(function (started) {
+        setState(started ? "已唤起 JieTune · 洁律，正在切换" : "唤起失败，请手动打开桌面上的 JieTune · 洁律", started ? "ok" : "bad");
+        return started;
+      });
+    });
+  }
+
+  $("open").addEventListener("click", function () {
+    launch().then(function (ok) {
+      setState(ok ? "已唤起 JieTune · 洁律" : "唤起失败，请从桌面打开 JieTune · 洁律", ok ? "ok" : "bad");
+    });
+  });
+
+  $("install").addEventListener("click", function () {
+    setState("安装中…");
+    installApk().then(function (ok) {
+      setState(ok ? "安装完成，正在唤起…" : "安装失败，请检查存储与权限", ok ? "ok" : "bad");
+      if (ok) launch();
+    });
+  });
+
+  boot();
+})();
+</script>
+</body>
+</html>

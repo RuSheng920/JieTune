@@ -1,0 +1,8 @@
+id=freqforge
+name=JieTune · 洁律 自适应调频
+version=v1.0
+versionCode=20000
+author=凡世如笙
+description=以 D3QN 小模型为核心的调频模块：设备端 freqmindd 在线决策（ai 默认模式）+ 百分比封顶 + 绝对上限 + 应用策略 + 游戏豁免 + 息屏策略 + 账本恢复 + 模型卡校验；管理端为原生 APP（com.freqforge）
+webui=webroot/index.html
+updateJson=https://github.com/RuSheng920/JieTune/releases/latest/download/update.json
