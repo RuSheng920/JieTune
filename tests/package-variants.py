@@ -15,7 +15,7 @@ def main():
         base[path] = (Path("module") / path).read_bytes()
         text = base[path].decode().replace("v1.0", tag).replace('VERSION="1.0"', f'VERSION="{tag[1:]}"')
         base[path] = text.replace("versionCode=20000", f"versionCode={code}").encode()
-    base["module/lib/debug.sh"] = Path("module/lib/debug.sh").read_bytes()
+    base["lib/debug.sh"] = Path("module/lib/debug.sh").read_bytes()
 
     variant = release.log_variant(base)
     assert "log_edition" not in base
@@ -30,11 +30,11 @@ def main():
         release.write_zip(log_zip, variant)
         with zipfile.ZipFile(normal_zip) as z:
             assert "log_edition" not in z.namelist()
-            assert "module/lib/debug.sh" in z.namelist()
+            assert "lib/debug.sh" in z.namelist()
             prop = z.read("module.prop").decode()
         with zipfile.ZipFile(log_zip) as z:
             assert z.read("log_edition")
-            assert "module/lib/debug.sh" in z.namelist()
+            assert "lib/debug.sh" in z.namelist()
             log_prop = z.read("module.prop").decode()
         assert f"version={tag}" in prop and f"versionCode={code}" in prop
         assert f"version={tag}" in log_prop and f"versionCode={code}" in log_prop
