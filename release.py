@@ -15,6 +15,8 @@ OWNER = "RuSheng920"
 REPO = OWNER + "/JieTune"
 APP = OWNER + "/JieTune-App"
 MODEL = OWNER + "/FreqMind"
+MIN_APP = "v1.1"
+MIN_MODEL = "v1.1"
 OUT = ROOT / "dist"
 OUT.mkdir(exist_ok=True)
 
@@ -33,6 +35,13 @@ def latest(repo):
     if not re.fullmatch(r"v\d+\.\d+(?:\.\d+)?", tag):
         raise ValueError("Unsupported release tag: " + tag)
     return tag
+
+def version_tuple(tag):
+    parts = tag.lstrip("v").split(".")
+    return tuple(int(x) for x in (parts + ["0", "0"])[:3])
+
+def meets_minimum(tag, minimum):
+    return version_tuple(tag) >= version_tuple(minimum)
 
 def download(repo, tag, folder, names):
     folder.mkdir(exist_ok=True)
@@ -56,6 +65,30 @@ def save(name, data):
     path.write_bytes((json.dumps(data, ensure_ascii=False, indent=2)+"\n").encode())
     return str(path)
 
+def write_zip(path, files):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in sorted(files.items()):
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            executable = (name.startswith("bin/") or
+                          ("/" not in name and name.endswith(".sh")))
+            entry.external_attr = (0o100755 if executable else 0o100644) << 16
+            z.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
+
+def log_variant(files):
+    out = dict(files)
+    out["log_edition"] = b"JieTune log edition\n"
+    prop = out["module.prop"].decode("utf-8")
+    lines = []
+    for line in prop.splitlines():
+        if line.startswith("name="):
+            line = line + " (Log)"
+        elif line.startswith("description="):
+            line = "description=[Log 采集版·默认开启调度数据记录] " + line[len("description="):]
+        lines.append(line)
+    out["module.prop"] = ("\n".join(lines) + "\n").encode("utf-8")
+    return out
+
 def release(work):
     commit = run("git","rev-parse","HEAD")
     if run("git","status","--porcelain") or api("repos/"+REPO+"/commits/main")["sha"] != commit:
@@ -63,6 +96,9 @@ def release(work):
     app, model = latest(APP), latest(MODEL)
     if not app or not model:
         sys.exit("Both components need a stable release")
+    if not (meets_minimum(app, MIN_APP) and meets_minimum(model, MIN_MODEL)):
+        print(f"Waiting for components >= app {MIN_APP}, model {MIN_MODEL} (current app={app}, model={model})")
+        return
     inputs = dict(app=app, model=model, module=run("git","rev-parse","HEAD:module"))
     previous = latest(REPO)
     if previous:
@@ -94,23 +130,26 @@ def release(work):
         text = files[path].decode().replace("v1.0",tag).replace('VERSION="1.0"',f'VERSION="{tag[1:]}"')
         files[path] = text.replace("versionCode=20000",f"versionCode={code}").encode()
     archive = OUT/("JieTune_"+tag+".zip")
-    with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:
-        for path, data in sorted(files.items()):
-            entry = zipfile.ZipInfo(path)
-            entry.create_system = 3
-            executable = path.startswith("bin/") or ("/" not in path and path.endswith(".sh"))
-            entry.external_attr = (0o100755 if executable else 0o100644) << 16
-            z.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
+    log_archive = OUT/("JieTune_"+tag+"-log.zip")
+    write_zip(archive, files)
+    write_zip(log_archive, log_variant(files))
     digest = sha(archive.read_bytes())
+    log_digest = sha(log_archive.read_bytes())
     base = f"https://github.com/{REPO}/releases/download/{tag}/"
-    versions = save("versions.json",dict(version=tag,versionCode=code,inputs=inputs,commit=commit,sha256=digest))
+    versions = save("versions.json",dict(version=tag,versionCode=code,inputs=inputs,commit=commit,
+                                         sha256=digest,logSha256=log_digest,logFile=log_archive.name))
     update = save("update.json",dict(version=tag,versionCode=code,zipUrl=base+archive.name,changelog=base+"changelog.md"))
     notes = OUT/"changelog.md"
     notes.write_text(f"## JieTune · 洁律 {tag}\n\n- [管理端 {app}](https://github.com/{APP}/releases/tag/{app})\n"
                      f"- [FreqMind {model}](https://github.com/{MODEL}/releases/tag/{model})\n\n"
-                     f"请在 Magisk 或 KernelSU 中安装 {archive.name} 并重启。\n\nSHA-256 \x60{digest}\x60\n",encoding="utf-8")
+                     f"### 版本选择（二选一刷入并重启）\n\n"
+                     f"两个包模块 ID 均为 \x60freqforge\x60，不能同时安装，可直接互相覆盖刷入。\n\n"
+                     f"- **正式版 \x60{archive.name}\x60**：默认关闭调度数据采集（可在管理端日志页手动开启），在线更新入口仅指向此包。\n"
+                     f"- **Log 采集版 \x60{log_archive.name}\x60**：与正式版功能、模型和签名完全一致，刷入后默认开启调度数据采集，用于收集运行数据；可随时在管理端「日志 → 调度数据采集」关闭或清空。详细说明见仓库 \x60LOG.md\x60。\n\n"
+                     f"SHA-256（正式版）：\x60{digest}\x60\n\n"
+                     f"SHA-256（Log 采集版）：\x60{log_digest}\x60\n",encoding="utf-8")
     print(run("gh","release","create",tag,"-R",REPO,"--target",commit,"--title","JieTune · 洁律 "+tag,
-              "--notes-file",str(notes),str(archive),versions,update,str(notes)))
+              "--notes-file",str(notes),str(archive),str(log_archive),versions,update,str(notes)))
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:

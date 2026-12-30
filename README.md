@@ -52,7 +52,9 @@
 
 ## 📲 安装与升级
 
-1. 前往 [Releases](https://github.com/RuSheng920/JieTune/releases/latest) 下载完整模块附件 **`JieTune_v*.zip`**。
+1. 前往 [Releases](https://github.com/RuSheng920/JieTune/releases/latest) 下载完整模块附件（二选一）：
+   - **`JieTune_v*.zip`**（不带 `-log`）：日常正式版，默认关闭调度数据采集，在线更新只推此包。
+   - **`JieTune_v*-log.zip`**：Log 采集版，刷入后默认开启调度数据采集，用于收集运行数据；可随时在管理端日志页开关，详见 [LOG.md](https://github.com/RuSheng920/JieTune/blob/main/LOG.md)。
 2. 在 Magisk 或 KernelSU 的模块管理器中选择该 ZIP 刷入并**重启**。
 3. 安装管理端并按系统版本选择：
 
@@ -201,6 +203,7 @@ $MOD restore                         # 立即按账本安全恢复节点
 | `apps` / `fg` | 列出已安装应用 / 输出当前前台包名 |
 | `nodes` | 输出 sysfs 节点当前值 |
 | `log [n]` | 查看日志尾部 |
+| `debug on\|off\|status\|tail [n]\|clear` | 开关调度数据采集 / 查询状态 / 查看或清空采集记录 |
 | `set <键> <值>` | 修改 `config.conf` |
 | `ai <status\|info\|check\|on\|off\|reset\|step>` | 模型状态 / 模型卡 / 校验 / 开关 / 重置（含应用记录） / 取一步动作 |
 | `restore` | 立即按账本恢复节点 |
@@ -217,6 +220,7 @@ $MOD restore                         # 立即按账本安全恢复节点
 | [FreqMind](https://github.com/RuSheng920/FreqMind) | `FreqMind.zip`（含设备程序 `freqmindd`、策略 `policy.txt` 与模型卡 `model.json`） | AI 决策与在线学习内核 |
 | [JieTune-App](https://github.com/RuSheng920/JieTune-App) | `JieTune.apk`、`JieTune-legacy.apk` | 注入模块 `app/` 目录的两版管理端 |
 | **JieTune**（本仓库） | 完整模块 `JieTune_v*.zip`、`update.json`、`versions.json` 和更新说明 | 最终交付给用户的刷机包 |
+| **JieTune**（本仓库） | Log 采集版 `JieTune_v*-log.zip` | 同一正式 Release 内的数据采集包，默认开启采集 |
 
 **版本规则**：初版 `v1.0`，此后按 `v1.1`、`v1.2` 递增；内部 `versionCode` 从 `20000` 起递增。实际版本以 Release 的 `versions.json` 和包内 `module.prop` 为准（源码中的 `v1.0` 是打包模板，由 `release.py` 打包时统一改写）。每个版本使用新标签，**请勿覆盖既有 tag 或 Release 附件**。
 
@@ -226,8 +230,8 @@ $MOD restore                         # 立即按账本安全恢复节点
 <details>
 <summary><b>🛠 维护者发布流程（点击展开）</b></summary>
 
-- **云端工作流（已启用）**：`.github/workflows/release.yml` 每 15 分钟运行一次（cron `8,23,38,53 * * * *`），并在推送到 `main` 且改动 `module/**`、`release.py` 或工作流文件时自动触发，调用 `release.py` 检查是否有新版本需要发布。
-- **组件联动**：发布 APP 或模型时按对应仓库的说明运行 `python publish.py --publish`。脚本发布正式版后会触发本仓库模块工作流。若云端工作流未启用，在同一父目录检出本仓库最新干净的 `main`（即与 FreqMind / JieTune-App 同级），组件发布后脚本会自动调用本地 `release.py`。
+- **云端工作流（已启用）**：只维护 `main` 分支。`.github/workflows/release.yml` 每 15 分钟运行一次（cron `8,23,38,53 * * * *`），并在推送到 `main` 且改动 `module/**`、`tests/**`、`release.py` 或工作流文件时自动触发；工作流先跑全部 Shell 回归测试和打包单测，再调用 `release.py` 检查是否需要发布。
+- **组件联动**：FreqMind 与 JieTune-App 推送 `main` 后由各自的 `release.yml` 自动构建并发布正式组件 Release；本仓库每 15 分钟轮询最新正式组件，组件就绪后自动打包，同时上传正式版 `JieTune_v*.zip` 和 Log 采集版 `JieTune_v*-log.zip`。`update.json` 始终只指向正式版。
 - **手动执行**：维护者可在干净且已推送到 `origin/main` 的 `main` 分支上运行：
 
   ```powershell

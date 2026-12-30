@@ -32,21 +32,39 @@ ai_game_guard() {
   if [ "$now" -lt "$ai_game_until" ]; then ai_game_paused=1; fi
 }
 
+unset as_last_app
 ai_step() {
   AI_CPU=""; AI_GPU=""
   as_train=0
   [ "$ai_game_paused" = 1 ] || as_train=$(cfg_get AI_TRAIN 1)
+  as_app=
+  if [ "$reason" != manual ] && [ "$screen" = on ]; then
+    case "$fg" in
+      ''|*[!A-Za-z0-9_.]*) ;;
+      *)
+        if [ "$fg" = "${as_last_app:-}" ] || valid_pkg "$fg"; then
+          as_app=$fg
+        fi ;;
+    esac
+  fi
   as_out=$(
-    # 非智能模式期间没有推理，恢复时不能把这段间隔拼成一条训练样本。
-    if [ "${LAST_EFFECTIVE-ai}" != ai ]; then export FREQFORGE_NEW_SESSION=1; fi
-    FREQFORGE_TRAIN="$as_train" "$AIBIN" step 2>/dev/null
+    unset FREQFORGE_HINTS FREQFORGE_DEBUG
+    if [ "${1:-}" = daemon ]; then
+      export FREQFORGE_HINTS=1
+      if [ -f "$STATE/debug/enabled" ]; then export FREQFORGE_DEBUG=1; fi
+    fi
+    if [ "$reason" = manual ] || [ "${LAST_EFFECTIVE:-}" != ai ] || [ "${LAST_FG:-}" != "$fg" ] || [ "${as_last_app:-}" != "$as_app" ]; then
+      export FREQFORGE_NEW_SESSION=1
+    fi
+    FREQFORGE_APP="$as_app" FREQFORGE_TRAIN="$as_train" "$AIBIN" step 2>/dev/null
   ) || return 1
-  read -r AI_CPU AI_GPU as_rest <<EOF
+  read -r AI_CPU AI_GPU as_hint as_rest <<EOF
 $as_out
 EOF
   is_uint "$AI_CPU" && is_uint "$AI_GPU" || return 1
   [ "$AI_CPU" -ge 1 ] && [ "$AI_CPU" -le 100 ] || return 1
   [ "$AI_GPU" -ge 1 ] && [ "$AI_GPU" -le 100 ] || return 1
+  as_last_app=$as_app
   [ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null
   printf '%s %s\n' "$AI_CPU" "$AI_GPU" > "$STATE/ai.last" 2>/dev/null
   return 0
@@ -54,18 +72,28 @@ EOF
 
 # 一次读出四个簇的比例，调频与状态展示使用同一算法。
 ai_shape() {
-  awk -v m="$(cfg_get AI_SHAPE_MODE balance)" -v cpu="$1" '
-    $1 == "balance" {fallback=$0}
-    $1 == m && $1 !~ /^#/ && NF >= 2 {row=$0; exit}
-    END {
-      $0 = row != "" ? row : fallback
-      for (i=2; i<=5; i++) {
-        if ($i !~ /^[0-9]+$/) $i=100
-        if ($i+0 > peak) peak=$i+0
-      }
-      if (!peak) peak=100
-      for (i=2; i<=5; i++) printf "%d%s", cpu*$i/peak, (i==5 ? "\n" : " ")
-    }' "$MODES" 2>/dev/null
+  as_mode=$(cfg_get AI_SHAPE_MODE balance)
+  if ! mode_lookup "$as_mode" || [ -z "$mr_prime" ]; then
+    mode_lookup balance || :
+  fi
+  as_cpu=$1
+  is_uint "$as_cpu" || as_cpu=100
+  as_cpu=${as_cpu#"${as_cpu%%[!0]*}"}
+  as_cpu=${as_cpu:-0}
+  as_peak=0
+  set --
+  for as_value in "$mr_prime" "$mr_big" "$mr_mid" "$mr_little"; do
+    is_uint "$as_value" || as_value=100
+    as_value=${as_value#"${as_value%%[!0]*}"}
+    as_value=${as_value:-0}
+    [ "${#as_value}" -le 7 ] || as_value=100
+    [ "$as_value" -gt "$as_peak" ] && as_peak=$as_value
+    set -- "$@" "$as_value"
+  done
+  [ "$as_peak" -gt 0 ] || as_peak=100
+  printf '%d %d %d %d\n' \
+    $((as_cpu * $1 / as_peak)) $((as_cpu * $2 / as_peak)) \
+    $((as_cpu * $3 / as_peak)) $((as_cpu * $4 / as_peak))
 }
 
 apply_ai() {

@@ -39,7 +39,7 @@ LOG_LINES=0
 BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
 [ -n "$BOOT_ID" ] || BOOT_ID=unknown
 
-for _lib in common ledger hw ai daemon commands; do
+for _lib in common debug ledger hw ai daemon commands; do
   if [ ! -f "$LIBDIR/$_lib.sh" ]; then
     printf 'ERR: 缺少模块文件 %s\n' "$LIBDIR/$_lib.sh" >&2
     exit 1
@@ -62,6 +62,7 @@ case "${1:-}" in
   nodes) cmd_nodes ;;
   set) cmd_set "${2:-}" "${3:-}" ;;
   log) cmd_log "${2:-}" ;;
+  debug) cmd_debug "${2:-status}" "${3:-}" ;;
   policies) cmd_policies ;;
   policy-set) cmd_policy_set "${2:-}" "${3:-}" ;;
   policy-del) cmd_policy_del "${2:-}" ;;

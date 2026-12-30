@@ -20,7 +20,8 @@ for _d in "/data/adb/modules/freqforge" "/data/adb/modules_update/freqforge"; do
 done
 if [ -n "$OLD" ]; then
   # 旧权重加载后会覆盖新策略。只复用同一基础模型的状态，另存上一版用于回退。
-  if [ -f "$OLD/state/ai/live.bin" ] || [ -f "$OLD/state/ai/state.txt" ]; then
+  if [ -f "$OLD/state/ai/live.bin" ] || [ -f "$OLD/state/ai/state.txt" ] ||
+     [ -f "$OLD/state/ai/profiles.bin" ]; then
     if cmp -s "$OLD/ai/policy.txt" "$MODPATH/ai/policy.txt"; then
       _dest="$MODPATH/state/ai"
       ui_print "  沿用 FreqMind 训练进度"
@@ -29,7 +30,7 @@ if [ -n "$OLD" ]; then
       ui_print "  基础模型已更新，旧进度备份到 state/ai-previous"
     fi
     mkdir -p "$_dest" || abort "! 无法创建训练目录"
-    for _f in live.bin replay.bin state.txt; do
+    for _f in live.bin replay.bin state.txt profiles.bin; do
       [ -f "$OLD/state/ai/$_f" ] || continue
       cp -f "$OLD/state/ai/$_f" "$_dest/$_f" || abort "! 无法保留训练进度"
     done
@@ -39,7 +40,7 @@ if [ -n "$OLD" ]; then
   fi
   if [ -d "$OLD/state/ai-previous" ] && [ ! -d "$MODPATH/state/ai-previous" ]; then
     mkdir -p "$MODPATH/state/ai-previous" || abort "! 无法保留训练备份"
-    for _f in live.bin replay.bin state.txt policy.txt; do
+    for _f in live.bin replay.bin state.txt profiles.bin policy.txt; do
       [ -f "$OLD/state/ai-previous/$_f" ] || continue
       cp -f "$OLD/state/ai-previous/$_f" "$MODPATH/state/ai-previous/$_f" || abort "! 无法保留训练备份"
     done
@@ -61,6 +62,17 @@ for _s in service.sh uninstall.sh customize.sh action.sh; do
   [ -f "$MODPATH/$_s" ] && set_perm "$MODPATH/$_s" 0 0 0755
 done
 [ -f "$MODPATH/app/FreqForge.apk" ] && set_perm "$MODPATH/app/FreqForge.apk" 0 0 0644
+
+# Log 采集版：默认开启调度数据采集（仍可在管理端日志页自由开关）
+if [ -f "$MODPATH/log_edition" ]; then
+  rm -f "$MODPATH/log_edition" 2>/dev/null
+  if mkdir -p "$MODPATH/state/debug" && chmod 0700 "$MODPATH/state/debug" &&
+     (umask 077; : > "$MODPATH/state/debug/enabled") && chmod 0600 "$MODPATH/state/debug/enabled"; then
+    ui_print "  Log 采集版：已默认开启调度数据采集（管理端日志页可随时关闭）"
+  else
+    ui_print "  ! Log 版采集开关创建失败，可在管理端日志页手动开启"
+  fi
+fi
 
 # ---- 刷入后立即安装 APP（系统已启动时） ----
 APP="$MODPATH/app/FreqForge.apk"

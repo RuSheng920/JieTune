@@ -1,11 +1,13 @@
 name: JieTune release
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [freqmind-released, app-released]
   schedule:
     - cron: '8,23,38,53 * * * *'
   push:
     branches: [main]
-    paths: ['module/**', 'release.py', '.github/workflows/release.yml']
+    paths: ['module/**', 'tests/**', 'release.py', '.github/workflows/release.yml']
 permissions:
   contents: write
 concurrency:
@@ -20,6 +22,15 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: Run shell regression tests
+        run: |
+          set -e
+          for f in module/*.sh module/lib/*.sh module/bin/freqforge; do sh -n "$f"; done
+          sh tests/config-cache.sh
+          sh tests/profile-migration.sh
+          sh tests/debug-log.sh
+          sh tests/game-training.sh
+          python3 tests/package-variants.py
       - name: Publish when module or stable components change
         env:
           GH_TOKEN: ${{ github.token }}

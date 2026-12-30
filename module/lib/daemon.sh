@@ -34,6 +34,8 @@ cleanup_daemon() {
 
 # 一轮决策：设置 enabled/cfgmode/screen/fg/effective/reason/now
 daemon_decide() {
+  cfg_cache_load
+  mode_cache_load
   ff_log_scope=$(cfg_get LOG_SCOPE standard)
   enabled=$(cfg_get ENABLED 1)
   dd_interval=$(cfg_get INTERVAL 3); is_uint "$dd_interval" || dd_interval=3
@@ -84,8 +86,12 @@ daemon_apply() {
   if [ "$effective" = hold ] || [ "$effective" = boot ]; then
     restore_all
   elif [ "$effective" = ai ]; then
-    if ai_available && ai_step; then
+    if ai_available && ai_step daemon; then
       apply_ai
+      if [ "$as_hint" = 1 ] && [ "$dd_interval" -lt 60 ]; then
+        dd_interval=${dd_interval#"${dd_interval%%[!0]*}"}
+        dd_interval=$((dd_interval + 1))
+      fi
     else
       da_fb=$(cfg_get AI_COLD_FALLBACK balance); mode_exists "$da_fb" || da_fb=balance
       [ "$da_fb" = ai ] && da_fb=balance
@@ -115,6 +121,7 @@ cmd_run() {
   fi
   printf '%s %s\n' "$$" "$(proc_start $$)" > "$LOCKDIR/owner"
   init_ledger
+  hw_cache_load
   CLEANED=0
   trap 'cleanup_daemon; exit 0' TERM INT
   trap 'cleanup_daemon' EXIT
@@ -128,6 +135,7 @@ cmd_run() {
       break
     fi
     daemon_apply
+    debug_record
     write_status
     if [ "$ff_log_scope" = detail ] && [ "$effective" = ai ]; then
       decision="cpu=$AI_CPU gpu=$AI_GPU train=$as_train paused=$ai_game_paused"

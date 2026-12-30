@@ -4,28 +4,61 @@
 err() { printf 'ERR: %s\n' "$*" >&2; exit 1; }
 is_uint() { case "$1" in ''|*[!0-9]*) return 1;; esac; return 0; }
 
-cfg_get() {
-  cg_key="$1"; cg_def="$2"
+unset CFG_CACHE_TEXT MODE_CACHE_TEXT
+cfg_cache_load() {
+  CFG_CACHE_TEXT=
   if [ -f "$CONF" ]; then
-    awk -v k="$cg_key" -v def="$cg_def" '
+    CFG_CACHE_TEXT=$(awk '
       index($0,"=") {
         key=substr($0,1,index($0,"=")-1); gsub(/^[ \t]+|[ \t]+$/,"",key)
-        if (key != k) next
+        if (key !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || seen[key]++) next
         v=substr($0,index($0,"=")+1)
         sub(/[ \t]*#.*$/,"",v); gsub(/^[ \t]+|[ \t]+$/,"",v)
         if (length(v)>=2 && substr(v,1,1)=="\"" && substr(v,length(v),1)=="\"") v=substr(v,2,length(v)-2)
-        found=1; print v; exit
-      }
-      END { if (!found) print def }' "$CONF" 2>/dev/null
-  else
-    printf '%s' "$cg_def"
+        print key "=" v
+      }' "$CONF" 2>/dev/null) || CFG_CACHE_TEXT=
   fi
+  CFG_CACHE_TEXT="
+$CFG_CACHE_TEXT"
+}
+
+cfg_get() {
+  [ "${CFG_CACHE_TEXT+x}" = x ] || cfg_cache_load
+  cg_nl='
+'
+  cg_prefix="$cg_nl$1="
+  case "$CFG_CACHE_TEXT" in
+    *"$cg_prefix"*)
+      cg_val=${CFG_CACHE_TEXT#*"$cg_prefix"}
+      printf '%s' "${cg_val%%"$cg_nl"*}" ;;
+    *) printf '%s' "$2" ;;
+  esac
+}
+
+mode_cache_load() {
+  MODE_CACHE_TEXT=$(cat "$MODES" 2>/dev/null) || MODE_CACHE_TEXT=
+}
+
+mode_lookup() {
+  [ "${MODE_CACHE_TEXT+x}" = x ] || mode_cache_load
+  while IFS=' 	' read -r mr_name mr_prime mr_big mr_mid mr_little mr_gpu mr_rest; do
+    case "$mr_name" in ''|'#'*) continue;; esac
+    [ "$mr_name" = "$1" ] && return 0
+  done <<EOF
+$MODE_CACHE_TEXT
+EOF
+  mr_prime=; mr_big=; mr_mid=; mr_little=; mr_gpu=
+  return 1
 }
 
 mode_row_pct() {
-  awk -v m="$1" -v c="$2" '$1 !~ /^#/ && $1 == m { if (c >= 2 && c <= 6) print $c; exit }' "$MODES" 2>/dev/null
+  mode_lookup "$1" || return 0
+  case "$2" in
+    2) printf '%s' "$mr_prime";; 3) printf '%s' "$mr_big";; 4) printf '%s' "$mr_mid";;
+    5) printf '%s' "$mr_little";; 6) printf '%s' "$mr_gpu";;
+  esac
 }
-mode_exists() { [ -n "$(mode_row_pct "$1" 2)" ]; }
+mode_exists() { mode_lookup "$1" && [ -n "$mr_prime" ]; }
 
 valid_pkg() {
   [ -n "$1" ] && [ "${#1}" -le 255 ] || return 1
@@ -133,6 +166,7 @@ set_conf_raw() {
     END { if (!done) print k "=" v }
   ' "$CONF" > "$sc_tmp" 2>/dev/null && mv -f "$sc_tmp" "$CONF"
   rm -f "$sc_tmp" 2>/dev/null
+  unset CFG_CACHE_TEXT
 }
 cfg_lock() {
   mkdir -p "$RUN" 2>/dev/null

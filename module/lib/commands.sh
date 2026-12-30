@@ -96,6 +96,8 @@ cmd_set() {
 }
 
 cmd_status() {
+  cfg_cache_load
+  mode_cache_load
   st_pid=$(daemon_pid 2>/dev/null) || st_pid=""
   st_alive=0; [ -n "$st_pid" ] && st_alive=1
   st_enabled=$(cfg_get ENABLED 1)
@@ -134,6 +136,7 @@ cmd_status() {
   printf 'ai_game_paused=%s\n' "$st_game_paused"
   printf 'version=%s\n' "$VERSION"
   printf 'log_scope=%s\n' "$(cfg_get LOG_SCOPE standard)"
+  debug_status
   [ -x "$AIBIN" ] && "$AIBIN" status 2>/dev/null
   st_ai=""; st_ai_gpu=""
   if [ -r "$STATE/ai.last" ]; then read -r st_ai st_ai_gpu < "$STATE/ai.last"; fi
@@ -216,6 +219,8 @@ JieTune · 洁律 v1.0
   fg                          输出前台包名
   nodes                       输出 sysfs 节点当前值
   log [n]                     查看日志尾部
+  debug on|off|status         开关调度数据采集或查询状态
+  debug tail [n] | clear      查看最近的调度记录或清空记录
   set <键> <值>               修改 config.conf
   set AI_PAUSE_ON_GAME 1|0    白名单游戏期间自动暂停训练（默认关闭）
   restore                     立即按账本恢复节点
