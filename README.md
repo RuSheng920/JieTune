@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Magisk_%2F_KernelSU-支持-14b8a6?style=flat-square" alt="Magisk / KernelSU">
     <img src="https://img.shields.io/badge/ABI-ARM64-0ea5e9?style=flat-square" alt="ARM64">
     <img src="https://img.shields.io/badge/Android-8.0%2B-10b981?style=flat-square" alt="Android">
-    <img src="https://img.shields.io/badge/License-GPL--3.0--only-3b82f6?style=flat-square" alt="License: GPL-3.0-only">
+    <img src="https://img.shields.io/badge/License-GPL--3.0-3b82f6?style=flat-square" alt="License: GPL-3.0">
   </p>
 
   <p>
@@ -254,13 +254,13 @@ $MOD restore                         # 立即按账本安全恢复节点
 
 ## 📄 许可证
 
-本仓库自身的 Shell 脚本（`module/`、`tests/`）、WebUI 模板（`module/webroot/`）、打包脚本 `release.py` 与文档采用 **[GNU General Public License v3.0 only（GPL-3.0-only）](LICENSE)** 授权（仅 GPL 第 3.0 版，不自动延伸至后续版本）。
+本仓库自身的 Shell 脚本（`module/`、`tests/`）、WebUI 模板（`module/webroot/`）、打包脚本 `release.py` 与文档采用 **[GNU General Public License v3.0（GPL-3.0）](LICENSE)** 授权。
 
-- 你可以自由使用、修改和再分发上述 GPL-3.0-only 模块脚本，也可以用于商业用途；但对外分发修改版时必须继续以 **GPL-3.0-only** 开源、提供对应完整源码，并保留原有版权与许可证声明。
+- 你可以自由使用、修改和再分发上述 GPL-3.0 模块脚本，也可以用于商业用途；但对外分发修改版时必须继续以 **GPL-3.0** 开源、提供对应完整源码，并保留原有版权与许可证声明。
 - **官方 Release 包内注入的模型与 App 不随 GPL-3.0 重新授权**：打包时注入的模型组件（`ai/policy.txt`、`ai/model.json`、`bin/freqmindd`，来自 [FreqMind](https://github.com/RuSheng920/FreqMind)）和内置 APK（`app/FreqForge.apk`、`app/FreqForge-legacy.apk`，来自 [JieTune-App](https://github.com/RuSheng920/JieTune-App)）是独立作品，各自适用 **[PolyForm Strict License 1.0.0](https://github.com/RuSheng920/FreqMind/blob/main/LICENSE)**（源码可见、非开源协议）。它们与模块脚本属于单纯聚合（aggregate）：你可以**原样转发作者构建的官方未修改 `JieTune_v*.zip` / `*-log.zip`**（该原样随附权限已由对应组件 LICENSE 明确授予），但**未经作者书面许可，不得抽取、修改模型或 APK，也不得将其放入二改模块包中再次发布**。
 - 本仓库源码本身不包含模型权重和 APK；直接从源码使用/二改 GPL-3.0 脚本部分完全遵循 GPL-3.0 即可。
 
-> 本段中文说明仅供参考：GPL-3.0-only 部分以 [LICENSE](LICENSE) 英文原文为准；模型与 App 部分以其各自仓库 `LICENSE` 英文文本为准。
+> 本段中文说明仅供参考：GPL-3.0 部分以 [LICENSE](LICENSE) 英文原文为准；模型与 App 部分以其各自仓库 `LICENSE` 英文文本为准。
 
 ---
 
