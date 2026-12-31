@@ -121,8 +121,14 @@ def release(work):
     with zipfile.ZipFile(modeldir/"FreqMind.zip") as z:
         for name in ["ai/policy.txt","ai/model.json","bin/freqmindd"]:
             files[name] = z.read(name)
+        # Older component releases do not contain the optional binary model.
+        # The runtime falls back to policy.txt when it is absent.
+        if "ai/model.bin" in z.namelist():
+            files["ai/model.bin"] = z.read("ai/model.bin")
     card = json.loads(files["ai/model.json"])
-    if card["model_version"] != model or sha(files["ai/policy.txt"]) != card["policy_txt"]["sha256"]:
+    if (card["model_version"] != model or sha(files["ai/policy.txt"]) != card["policy_txt"]["sha256"]
+            or (card.get("binary_model") and
+                sha(files["ai/model.bin"]) != card["binary_model"]["sha256"])):
         sys.exit("Model metadata mismatch")
     for suffix in ["","-legacy"]:
         files["app/FreqForge"+suffix+".apk"] = (appdir/("JieTune"+suffix+".apk")).read_bytes()

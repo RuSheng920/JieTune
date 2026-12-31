@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # 用临时配置、模拟的前台和时钟跑实际守护决策，避免接触调频节点。
 cd "$(dirname "$0")/../module" || exit 1
-for lib in common debug thermal ai daemon commands; do . "./lib/$lib.sh" || exit 1; done
+for lib in common debug ledger thermal ai daemon commands; do . "./lib/$lib.sh" || exit 1; done
 MODDIR=$(mktemp -d) || exit 1
 trap 'rm -f "$CONF" "$GAMES" "$POLICIES" "$STATE/ai.last" "$STATE/game_until" "$RUN/status" "$RUN/train"; rmdir "$MODDIR"' EXIT
 RUN=$MODDIR; STATE=$MODDIR
@@ -12,16 +12,16 @@ printf 'com.example.game\n' > "$GAMES"
 printf 'com.example.other|ai\n' > "$POLICIES"
 screen_is_on() { return 0; }
 dumpsys() {
-  [ "$*" = '-t 2 activity activities' ] || return 1
+  [ "$*" = '-t 1 activity activities' ] || return 1
   printf '  topResumedActivity=ActivityRecord{abc u0 %s/.MainActivity t1}\n' "$foreground"
 }
 date() { printf '%s' "$clock"; }
 main_governor() { :; }
 proc_start() { echo 1; }
 daemon_pid() { echo 1; }
-hw_max_all() { echo 0; }
-gpu_hw_mhz() { echo 0; }
-CPUFREQ=$MODDIR; KGSL=$MODDIR
+hw_cache_load() { GPU_PEAK=0; HW_CACHE_ROWS=; }
+CPUFREQ=$MODDIR; KGSL=$MODDIR; DEVFREQ="$MODDIR/devfreq"
+LEDGER="$STATE/ledger"; BOOT_ID=mock
 ai_available() { return 0; }
 AIBIN=mock_ai
 mock_ai() {
@@ -44,9 +44,9 @@ check() {
   clock=foreground-probe
   dumpsys() {
     case "$*" in
-      '-t 2 activity activities') printf '%s\n' "$activity_dump" ;;
-      '-t 2 window displays') printf '%s\n' "$display_dump" ;;
-      '-t 2 window') printf '%s\n' "$window_dump" ;;
+      '-t 1 activity activities') printf '%s\n' "$activity_dump"; return "${activity_result:-0}" ;;
+      '-t 1 window displays') printf '%s\n' "$display_dump"; return "${display_result:-0}" ;;
+      '-t 1 window') printf '%s\n' "$window_dump" ;;
       *) return 1 ;;
     esac
   }
@@ -60,6 +60,18 @@ check() {
 
   activity_dump='  mResumedActivity: ActivityRecord{abc u0 com.example.legacy/.Main t1}'
   check "$(cmd_fg)" com.example.legacy
+  display_dump='  mCurrentFocus=Window{def u0 com.example.window/.Main}
+  mFocusedApp=ActivityRecord{abc u0 com.example.window/.Main t1}'
+  check "$(cmd_fg)" com.example.window
+  display_result=1
+  check "$(cmd_fg)" com.example.legacy
+  activity_result=1
+  check "$(cmd_fg)" ''
+  unset activity_result display_result
+  activity_dump="$activity_dump
+*** SERVICE DUMP TIMEOUT"
+  display_dump=
+  check "$(cmd_fg)" ''
 
   activity_dump='  mLastResumedActivity: ActivityRecord{abc u0 com.example.stale/.Main t1}
   topResumedActivity=ActivityRecord{def u0 com..invalid/.Main t2}'
@@ -96,6 +108,18 @@ tick() {
   LAST_FG=$fg
 }
 check "$(cfg_get AI_PAUSE_ON_GAME missing)" 0
+(
+  clock=disabled
+  trap 'rm -f "$MODDIR/disable" "$MODDIR/remove"' EXIT
+  for flag in disable remove; do
+    : > "$MODDIR/$flag"
+    enabled=1
+    daemon_decide
+    check "$enabled" 0
+    (cmd_run; exit 1) || exit 1
+    rm -f "$MODDIR/$flag"
+  done
+) || exit 1
 (
   clock=training-temperature
   CONF="$MODDIR/thermal.conf"; CFGLOCK="$MODDIR/cfg.lock"
@@ -159,6 +183,45 @@ tick 150 game game:com.example.game 1 turbo
 tick 151 home global 0 1/1
 tick 152 home global 0 1/0
 check "$dd_interval" 3
+(
+  clock=learning-continuity
+  trap 'rm -f "$MODDIR/scaling_max_freq" "$MODDIR/gpu-limit"' EXIT
+  echo 2400 > "$MODDIR/scaling_max_freq"
+  echo 700 > "$MODDIR/gpu-limit"
+  ai_expected_caps="$MODDIR/scaling_max_freq|2400
+$MODDIR/gpu-limit|700"
+  ai_prev_uptime=300; ai_deadline=306
+  dd_up=306
+  ai_step daemon || exit 1
+  check "$(cat "$RUN/train")" '1/0/com.example.home'
+  for dd_up in 307 299; do
+    ai_step daemon || exit 1
+    check "$(cat "$RUN/train")" '1/1/com.example.home'
+    check "$ai_sample_break" interval
+  done
+  dd_up=304
+  for node in scaling_max_freq gpu-limit; do
+    saved=$(cat "$MODDIR/$node")
+    expected_axis=gpu
+    [ "$node" = scaling_max_freq ] && expected_axis=cpu
+    echo 500 > "$MODDIR/$node"
+    ai_step daemon || exit 1
+    check "$(cat "$RUN/train")" '1/1/com.example.home'
+    check "$ai_sample_break" "${expected_axis}_lower"
+    echo 5000 > "$MODDIR/$node"
+    ai_step daemon || exit 1
+    check "$ai_sample_break" "${expected_axis}_higher"
+    echo "$saved" > "$MODDIR/$node"
+  done
+  ai_caps_issue=no_opp
+  ai_step daemon || exit 1
+  write_status
+  check "$(cmd_status | grep '^ai_sample_break=')" ai_sample_break=no_opp
+  ai_caps_issue=
+  ai_step daemon || exit 1
+  check "$(cat "$RUN/train")" '1/0/com.example.home'
+  check "$ai_sample_break" ''
+) || exit 1
 mock_hint=1
 tick 153 home global 0 1/0
 check "$dd_interval" 4
@@ -264,7 +327,7 @@ bad'; do
   printf '3000 2500 2000 1500\n' > "$p0/scaling_available_frequencies"
   printf '1500\n' > "$p0/scaling_min_freq"
   printf '900000000 700000000 500000000\n' > "$KGSL/gpu_available_frequencies"
-  : > "$KGSL/max_clock_mhz"
+  printf '900\n' > "$KGSL/max_clock_mhz"
   : > "$WALT_NODE"
   before_ifs="$IFS"
   writes=""
@@ -274,8 +337,9 @@ bad'; do
   printf '2500\n' > "$p0/scaling_min_freq"
   writes=""
   apply_mode balance
-  check "$writes" ' policy0/scaling_max_freq=2500 max_clock_mhz=500 walt=2500'
+  check "$writes" ' max_clock_mhz=500'
   check "$HW_CACHE_LEFT" 28
+  printf '1500\n' > "$p0/scaling_min_freq"
   mkdir "$p1" || exit 1
   printf '4000\n' > "$p1/cpuinfo_max_freq"
   printf '4000 2700 2100\n' > "$p1/scaling_available_frequencies"
@@ -289,4 +353,5 @@ bad'; do
   check "$writes" ' policy0/scaling_max_freq=2500 max_clock_mhz=900 walt=2500'
 ) || exit 1
 sh ../tests/config-cache.sh || exit 1
+sh ../tests/cap-control.sh || exit 1
 echo 'game training OK'

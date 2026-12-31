@@ -89,7 +89,7 @@ debug_record() {
       fi
     done
     db_v=
-    read -r db_v < "${KGSL:-/nonexistent}/gpuclk" || :
+    read -r db_v < "${GPU_CUR:-${KGSL:-/nonexistent}/gpuclk}" || :
     is_uint "$db_v" && db_row="$db_row gpu_cur_hz=$db_v"
     [ "${#db_row}" -lt 4096 ] || exit 0
     db_bytes=0

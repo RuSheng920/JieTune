@@ -114,6 +114,7 @@ cmd_status() {
   st_mode=$(cfg_get MODE_CURRENT balance); mode_exists "$st_mode" || st_mode=balance
   st_eff=""; st_reason=""; st_fg=""; st_screen=""
   st_game_paused=0
+  st_sample_break=
   st_level=off; st_cooldown=0
   if [ "$st_alive" = 1 ] && [ -f "$RUN/status" ]; then
     while IFS='=' read -r sk sv; do
@@ -121,6 +122,7 @@ cmd_status() {
         effective) st_eff="$sv" ;;
         reason) st_reason="$sv" ;;
         ai_game_paused) st_game_paused="$sv" ;;
+        ai_sample_break) st_sample_break="$sv" ;;
         thermal_level) st_level="$sv" ;;
         thermal_cooldown) st_cooldown=${sv:-0} ;;
         fg) st_fg="$sv" ;;
@@ -146,6 +148,9 @@ cmd_status() {
   printf 'ai_enabled=%s\n' "$(cfg_get AI_ENABLED 0)"
   ai_training_status
   printf 'ai_game_paused=%s\n' "$st_game_paused"
+  if [ "$st_eff" = ai ] && [ -n "$st_sample_break" ]; then
+    printf 'ai_sample_break=%s\n' "$st_sample_break"
+  fi
   printf 'thermal_level=%s\nthermal_cooldown=%s\n' "$st_level" "$st_cooldown"
   printf 'version=%s\n' "$VERSION"
   printf 'log_scope=%s\n' "$(cfg_get LOG_SCOPE standard)"
@@ -154,21 +159,22 @@ cmd_status() {
   st_ai=""; st_ai_gpu=""
   if [ -r "$STATE/ai.last" ]; then read -r st_ai st_ai_gpu < "$STATE/ai.last"; fi
   printf 'ai_last=%s\n' "$st_ai${st_ai_gpu:+ $st_ai_gpu}"
-  st_max=$(hw_max_all)
+  hw_cache_load
+  st_ab=$(cfg_get MAX_CPU_KHZ 0); is_uint "$st_ab" || st_ab=0
   if [ "$st_eff" = ai ]; then
     is_uint "$st_ai" || st_ai=100
     read -r st_prime st_big st_mid st_little <<EOF
 $(ai_shape "$st_ai")
 EOF
   fi
-  for st_d in "$CPUFREQ"/policy*; do
+  while IFS='|' read -r st_d st_hw st_freqs; do
     [ -d "$st_d" ] || continue
     st_pol=${st_d##*/}
-    st_hw=$(dir_max_freq "$st_d"); is_uint "$st_hw" || continue
-    [ "$st_hw" -gt 0 ] || continue
-    st_role=$(role_of "$st_hw" "$st_max")
-    st_cur=$(cat "$st_d/scaling_cur_freq" 2>/dev/null | tr -d ' \r\n'); is_uint "$st_cur" || st_cur=0
-    st_cmax=$(cat "$st_d/scaling_max_freq" 2>/dev/null | tr -d ' \r\n'); is_uint "$st_cmax" || st_cmax=0
+    resolve_role "$st_hw" "$HW_CACHE_MAX"
+    st_role=$ro_role
+    st_cur=0; st_cmax=0
+    read_cap "$st_d/scaling_cur_freq" && st_cur=$cap_value
+    read_cap "$st_d/scaling_max_freq" && st_cmax=$cap_value
     if [ "$st_eff" = off ] || [ "$st_eff" = hold ] || [ "$st_eff" = boot ] || [ -z "$st_eff" ]; then
       st_pct=100; st_tgt="$st_hw"
     else
@@ -183,21 +189,20 @@ EOF
         thermal_cap "$st_pct" "$st_level" cpu; st_pct=$th_pct
       fi
       is_uint "$st_pct" || st_pct=100
-      st_cap=$((st_hw * st_pct / 100))
-      st_ab=$(cfg_get MAX_CPU_KHZ 0); is_uint "$st_ab" || st_ab=0
-      [ "$st_ab" -gt 0 ] && [ "$st_cap" -gt "$st_ab" ] && st_cap="$st_ab"
-      st_min=$(cat "$st_d/scaling_min_freq" 2>/dev/null | tr -d ' \r\n')
-      is_uint "$st_min" && [ "$st_cap" -lt "$st_min" ] && st_cap="$st_min"
-      if [ "$st_cap" -ge "$st_hw" ]; then st_tgt="$st_hw"; else st_tgt=$(pick_freq "$st_d" "$st_cap"); fi
+      cpu_target "$st_hw" "$st_pct" "$st_ab" "$st_freqs"
+      st_tgt=$ct_target
     fi
     printf 'cpu|%s|%s|%s|%s|%s|%s|%s\n' "$st_pol" "$st_role" "$st_hw" "$st_tgt" "$st_cur" "$st_pct" "$st_cmax"
-  done
-  st_gh=$(gpu_hw_mhz); is_uint "$st_gh" || st_gh=0
-  st_gcur=0
-  [ -r "$KGSL/gpuclk" ] && st_gcur=$(cat "$KGSL/gpuclk" 2>/dev/null | tr -d ' \r\n')
-  is_uint "$st_gcur" || st_gcur=0
-  if [ "$st_gh" -gt 0 ]; then
-    st_gcur=$((st_gcur / 1000000))
+  done <<EOF
+$HW_CACHE_ROWS
+EOF
+  if [ "$GPU_PEAK" -gt 0 ]; then
+    st_gh=$((GPU_PEAK / 1000000))
+    st_gcur=0
+    if read_cap "$GPU_CUR"; then st_gcur=$((cap_value / 1000000)); fi
+    if read_cap "$GPU_PATH"; then
+      printf 'gpu_max_mhz=%s\n' "$(gpu_mhz "$GPU_PATH" "$cap_value")"
+    fi
     if [ "$st_eff" = ai ]; then
       st_gpct="$st_ai_gpu"; is_uint "$st_gpct" || st_gpct=100
     else
@@ -205,10 +210,8 @@ EOF
       thermal_cap "$st_gpct" "$st_level" gpu; st_gpct=$th_pct
     fi
     if [ "$st_eff" = off ] || [ "$st_eff" = hold ] || [ "$st_eff" = boot ]; then st_gpct=100; st_gt="$st_gh"; else
-      st_gcap=$((st_gh * st_gpct / 100))
-      st_gab=$(cfg_get MAX_GPU_MHZ 0); is_uint "$st_gab" || st_gab=0
-      [ "$st_gab" -gt 0 ] && [ "$st_gcap" -gt "$st_gab" ] && st_gcap="$st_gab"
-      if [ "$st_gcap" -ge "$st_gh" ]; then st_gt="$st_gh"; else st_gt=$(gpu_pick "$st_gcap"); fi
+      gpu_pick "$st_gpct"
+      st_gt=$(gpu_mhz "$GPU_PATH" "$gp_target")
     fi
     printf 'gpu|%s|%s|%s|%s\n' "$st_gh" "$st_gt" "$st_gcur" "$st_gpct"
   fi
@@ -247,7 +250,7 @@ JieTune · 洁律 v1.0
   set THERMAL_ASSIST_C 35..120 AI 负载反馈与探索截止（默认 75°C，不超过实际软限频温度）
   restore                     立即按账本恢复节点
   ai <status|info|check|on|off|reset|step>
-                              D3QN 小模型：状态 / 模型卡 / 校验 / 开关 / 重置 / 取一步动作
+                              D3QN 模型：状态 / 模型卡 / 校验 / 开关 / 重置 / 取一步动作
   version                     版本号
 USAGE
 }

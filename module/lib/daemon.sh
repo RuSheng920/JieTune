@@ -14,6 +14,9 @@ write_status() {
     printf 'reason=%s\n' "$reason"
     printf 'ai_game_paused=%s\n' "$ai_game_paused"
     printf 'ai_game_until=%s\n' "$ai_game_until"
+    if [ "$effective" = ai ] && [ -n "$ai_sample_break" ]; then
+      printf 'ai_sample_break=%s\n' "$ai_sample_break"
+    fi
     printf 'thermal_level=%s\n' "${th_level:-off}"
     printf 'thermal_cooldown=%s\n' "${th_counters#*:}"
     printf 'fg=%s\n' "$fg"
@@ -36,19 +39,26 @@ cleanup_daemon() {
 
 # 一轮决策：设置 enabled/cfgmode/screen/fg/effective/reason/now
 daemon_decide() {
+  if module_blocked; then
+    enabled=0
+    return 0
+  fi
   cfg_cache_load
   mode_cache_load
   ff_log_scope=$(cfg_get LOG_SCOPE standard)
   enabled=$(cfg_get ENABLED 1)
   dd_interval=$(cfg_get INTERVAL 3); is_uint "$dd_interval" || dd_interval=3
+  dd_interval=${dd_interval#"${dd_interval%%[!0]*}"}
+  dd_interval=${dd_interval:-1}
   [ "$dd_interval" -ge 1 ] || dd_interval=1
   [ "$dd_interval" -le 60 ] || dd_interval=60
-  dd_up=$(cut -d. -f1 /proc/uptime 2>/dev/null); is_uint "$dd_up" || dd_up=999
   dd_boot_grace=$(cfg_get BOOT_GRACE 45); is_uint "$dd_boot_grace" || dd_boot_grace=45
   screen=off
   screen_is_on && screen=on
   fg=""
   [ "$screen" = on ] && fg=$(fg_package 2>/dev/null)
+  read -r dd_uptime dd_idle 2>/dev/null < /proc/uptime || dd_uptime=
+  dd_up=${dd_uptime%%.*}; is_uint "$dd_up" || dd_up=999
   cfgmode=$(cfg_get MODE_CURRENT balance); mode_exists "$cfgmode" || cfgmode=balance
   now=$(date +%s 2>/dev/null); is_uint "$now" || now=0
   effective="$cfgmode"; reason=global
@@ -92,9 +102,10 @@ daemon_apply() {
     if ai_available && ai_step daemon; then
       apply_ai
       if [ "$as_hint" = 1 ] && [ "$dd_interval" -lt 60 ]; then
-        dd_interval=${dd_interval#"${dd_interval%%[!0]*}"}
         dd_interval=$((dd_interval + 1))
       fi
+      ai_prev_uptime=$dd_up
+      ai_deadline=$((dd_up + dd_interval + 3))
     else
       da_fb=$(cfg_get AI_COLD_FALLBACK balance); mode_exists "$da_fb" || da_fb=balance
       [ "$da_fb" = ai ] && da_fb=balance
@@ -109,6 +120,7 @@ daemon_apply() {
 }
 
 cmd_run() {
+  module_blocked && exit 0
   [ "$(cfg_get ENABLED 1)" = "1" ] || { log "未启用，守护不启动"; exit 0; }
   mkdir -p "$RUN" "$STATE" 2>/dev/null
   if ! mkdir "$LOCKDIR" 2>/dev/null; then
@@ -134,9 +146,8 @@ cmd_run() {
   LAST_FG=""; LAST_EFFECTIVE=""; LAST_REASON=""; last_decision=""
   while :; do
     daemon_decide
-    if [ "$enabled" != "1" ]; then
+    if [ "$enabled" != "1" ] || module_blocked; then
       log "已禁用，释放节点并退出"
-      restore_all
       break
     fi
     daemon_apply

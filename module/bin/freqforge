@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# JieTune · 洁律 v1.0 — 以 D3QN 小模型为核心的 CPU/GPU 自适应调频模块
+# JieTune · 洁律 v1.0 — 以 D3QN 模型为核心的 CPU/GPU 自适应调频模块
 # 入口只负责定位与载入 lib/*.sh，具体逻辑按层拆到 lib：
 #   common.sh   配置/日志/锁/前台探测
 #   ledger.sh   节点账本与恢复
@@ -25,6 +25,7 @@ GAMES="$MODDIR/games.txt"
 POLICIES="$MODDIR/apps.policy"
 AIBIN="$BINDIR/freqmindd"
 AI_POLICY="$MODDIR/ai/policy.txt"
+AI_MODEL="$MODDIR/ai/model.bin"
 AI_CARD="$MODDIR/ai/model.json"
 RUN="$MODDIR/run"
 STATE="$MODDIR/state"
@@ -35,6 +36,7 @@ CFGLOCK="$RUN/cfg.lock"
 
 CPUFREQ=/sys/devices/system/cpu/cpufreq
 KGSL=/sys/class/kgsl/kgsl-3d0
+DEVFREQ=/sys/class/devfreq
 WALT_NODE=/proc/sys/walt/sched_high_perf_cluster_freq_cap
 LOG_LINES=0
 BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)

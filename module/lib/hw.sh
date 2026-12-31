@@ -1,23 +1,22 @@
 # FreqForge lib/hw.sh — 硬件节点探测、角色判定、百分比封顶与写入
 
-dir_max_freq() {
-  dm_hw=$(cat "$1/cpuinfo_max_freq" 2>/dev/null | tr -d ' \r\n')
-  if ! is_uint "$dm_hw" || [ "$dm_hw" -le 0 ]; then
-    dm_hw=$(cat "$1/scaling_available_frequencies" 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -n | tail -n1)
-  fi
-  if ! is_uint "$dm_hw" || [ "$dm_hw" -le 0 ]; then
-    dm_hw=$(cat "$1/scaling_max_freq" 2>/dev/null | tr -d ' \r\n')
-  fi
-  printf '%s' "$dm_hw"
-}
 pick_freq() {
-  pf_cap="$2"; pf_best=0
-  pf_list=${3-$(cat "$1/scaling_available_frequencies" 2>/dev/null)}
-  for pf_f in $pf_list; do
+  pf_cap="$1"; pf_best=0
+  for pf_f in $2; do
     is_uint "$pf_f" || continue
     if [ "$pf_f" -le "$pf_cap" ] && [ "$pf_f" -gt "$pf_best" ]; then pf_best="$pf_f"; fi
   done
-  if [ "$pf_best" -gt 0 ]; then printf '%s' "$pf_best"; else printf '%s' "$pf_cap"; fi
+  return 0
+}
+cpu_target() {
+  ct_cap=$(( $1 * $2 / 100 ))
+  [ "$3" -gt 0 ] && [ "$ct_cap" -gt "$3" ] && ct_cap="$3"
+  if [ "$ct_cap" -ge "$1" ]; then
+    ct_target="$1"
+  else
+    pick_freq "$ct_cap" "$4"
+    ct_target=$pf_best
+  fi
 }
 resolve_role() {
   ro_r=$(( $1 * 100 / $2 ))
@@ -25,19 +24,6 @@ resolve_role() {
   elif [ "$ro_r" -ge 70 ]; then ro_role=big
   elif [ "$ro_r" -ge 50 ]; then ro_role=mid
   else ro_role=little; fi
-}
-role_of() {
-  resolve_role "$1" "$2"
-  printf '%s' "$ro_role"
-}
-hw_max_all() {
-  hm=0
-  for hm_d in "$CPUFREQ"/policy*; do
-    [ -d "$hm_d" ] || continue
-    hm_f=$(dir_max_freq "$hm_d"); is_uint "$hm_f" || continue
-    [ "$hm_f" -gt "$hm" ] && hm="$hm_f"
-  done
-  printf '%s' "$hm"
 }
 gov_is_walt() {
   for gw_d in "$CPUFREQ"/policy*; do
@@ -56,22 +42,109 @@ main_governor() {
 }
 
 gpu_mhz_path() { [ -e "$KGSL/max_clock_mhz" ] && printf '%s' "$KGSL/max_clock_mhz"; }
-gpu_alt_path() { [ -e "$KGSL/max_gpuclk" ] && printf '%s' "$KGSL/max_gpuclk"; }
-gpu_hw_mhz() {
-  gh=$(cat "$KGSL/gpu_available_frequencies" 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+$' | sort -n | tail -n1)
-  if is_uint "$gh" && [ "$gh" -gt 0 ]; then printf '%s' $((gh / 1000000)); return; fi
-  gh=$(cat "$KGSL/max_clock_mhz" 2>/dev/null | tr -d ' \r\n')
-  is_uint "$gh" && printf '%s' "$gh"
+gpu_frequencies() {
+  awk '
+    BEGIN { FS="[ ,\\t]+" }
+    {
+      for (idx=1; idx<=NF; idx++) {
+        if ($idx == "") continue
+        if ($idx !~ /^[0-9]+$/) exit 1
+        scale = ($idx >= 1 && $idx <= 2000) ? 1000000 : 1
+        hz = $idx * scale
+        if (hz < 1000000 || hz > 2000000000 || (unit && scale != unit)) exit 1
+        unit = scale
+        printf "%.0f ", hz
+      }
+    }
+    END { if (!unit) exit 1 }
+  ' "$1" 2>/dev/null
 }
-gpu_pick() {
-  gp_c="$1"; gp_b=0
-  gp_list=${2-$(cat "$KGSL/gpu_available_frequencies" 2>/dev/null)}
-  for gp_f in $gp_list; do
-    is_uint "$gp_f" || continue
-    gp_m=$((gp_f / 1000000))
-    [ "$gp_m" -le "$gp_c" ] && [ "$gp_m" -gt "$gp_b" ] && gp_b="$gp_m"
+
+gpu_held_path() {
+  [ -f "$LEDGER" ] || return 0
+  {
+    IFS= read -r gh_boot || return 0
+    [ "$gh_boot" = "#boot=$BOOT_ID" ] || return 0
+    while IFS='|' read -r gh_path gh_rest; do
+      case "$gh_path" in
+        "$KGSL/max_clock_mhz"|"$KGSL/max_gpuclk"|"$KGSL/devfreq/max_freq"|"$DEVFREQ"/*/max_freq)
+          printf '%s' "$gh_path"
+          return 0 ;;
+      esac
+    done
+  } < "$LEDGER"
+}
+
+gpu_probe() {
+  GPU_PATH=; GPU_FREQS=; GPU_PEAK=0; GPU_CUR=
+  gp_held=$(gpu_held_path)
+  for gp_dir in "$KGSL" "$KGSL/devfreq" "$DEVFREQ"/*; do
+    [ -d "$gp_dir" ] || continue
+    case "$gp_dir" in
+      "$KGSL") set -- "$gp_dir/max_clock_mhz" "$gp_dir/max_gpuclk" ;;
+      "$KGSL/devfreq"|*/kgsl-3d0|*/qcom,kgsl-3d0|*/*.qcom,kgsl-3d0|*/gpu|*/*.gpu|*/mali|*/*.mali)
+        set -- "$gp_dir/max_freq" ;;
+      */mali[0-9]*)
+        is_uint "${gp_dir##*/mali}" || continue
+        set -- "$gp_dir/max_freq" ;;
+      *) continue ;;
+    esac
+    for gp_path in "$@"; do
+      [ -z "$gp_held" ] || [ "$gp_path" = "$gp_held" ] || continue
+      [ -r "$gp_path" ] || continue
+      [ -w "$gp_path" ] || [ -n "$gp_held" ] || continue
+      read_cap "$gp_path" || continue
+      case "$gp_path" in
+        */max_clock_mhz) [ "$cap_value" -gt 0 ] && [ "$cap_value" -le 2000 ] || continue ;;
+        */max_freq)
+          if [ "$cap_value" = 0 ]; then
+            read_cap "$gp_dir/cur_freq" && [ "$cap_value" -ge 1000000 ] || continue
+          else
+            [ "$cap_value" -ge 1000000 ] || continue
+          fi ;;
+        *) [ "$cap_value" -ge 1000000 ] || continue ;;
+      esac
+      if [ "$gp_dir" = "$KGSL" ]; then
+        gp_list=$(gpu_frequencies "$KGSL/gpu_available_frequencies") ||
+          gp_list=$(gpu_frequencies "$KGSL/freq_table_mhz") ||
+          gp_list=$(gpu_frequencies "$KGSL/devfreq/available_frequencies") || continue
+        GPU_CUR="$KGSL/gpuclk"
+        [ -r "$GPU_CUR" ] || GPU_CUR="$KGSL/devfreq/cur_freq"
+      else
+        gp_list=$(gpu_frequencies "$gp_dir/available_frequencies") || continue
+        GPU_CUR="$gp_dir/cur_freq"
+      fi
+      GPU_PATH=$gp_path
+      GPU_FREQS=$gp_list
+      for gp_hz in $GPU_FREQS; do
+        [ "$gp_hz" -gt "$GPU_PEAK" ] && GPU_PEAK=$gp_hz
+      done
+      return 0
+    done
   done
-  if [ "$gp_b" -gt 0 ]; then printf '%s' "$gp_b"; else printf '%s' "$gp_c"; fi
+  return 0
+}
+
+gpu_pick() {
+  gp_limit=$((GPU_PEAK / 100 * $1 + GPU_PEAK % 100 * $1 / 100))
+  gp_absolute=$(cfg_get MAX_GPU_MHZ 0)
+  if is_uint "$gp_absolute" && [ "$gp_absolute" -gt 0 ] && [ "$gp_absolute" -le 2000 ] && [ "$gp_limit" -gt $((gp_absolute * 1000000)) ]; then
+    gp_limit=$((gp_absolute * 1000000))
+  fi
+  pick_freq "$gp_limit" "$GPU_FREQS"
+  gp_target=$pf_best
+  case "$GPU_PATH" in
+    */max_clock_mhz)
+      [ $((gp_target % 1000000)) -eq 0 ] || gp_target=0
+      gp_target=$((gp_target / 1000000)) ;;
+  esac
+}
+
+gpu_mhz() {
+  case "$1" in
+    */max_clock_mhz) printf '%s' "$2" ;;
+    *) printf '%s' $(($2 / 1000000)) ;;
+  esac
 }
 
 unset HW_CACHE_LEFT
@@ -80,7 +153,9 @@ hw_topology() {
   for hc_path in "$CPUFREQ"/policy*; do
     [ -d "$hc_path" ] && hc_paths="$hc_paths|$hc_path"
   done
-  [ -r "$KGSL/gpu_available_frequencies" ] && hc_paths="$hc_paths|gpu"
+  for hc_path in "$KGSL/max_clock_mhz" "$KGSL/max_gpuclk" "$KGSL/devfreq/max_freq" "$DEVFREQ"/*gpu*/max_freq "$DEVFREQ"/*mali*/max_freq "$DEVFREQ"/*kgsl*/max_freq; do
+    [ -e "$hc_path" ] && hc_paths="$hc_paths|$hc_path"
+  done
   return 0
 }
 
@@ -92,18 +167,48 @@ hw_cache_load() {
   HW_CACHE_ROWS=""
   for hc_d in "$CPUFREQ"/policy*; do
     [ -d "$hc_d" ] || continue
-    hc_hw=$(dir_max_freq "$hc_d")
-    if ! is_uint "$hc_hw" || [ "$hc_hw" -le 0 ]; then
+    hc_freqs=
+    if [ -r "$hc_d/scaling_available_frequencies" ]; then
+      while IFS= read -r hc_line || [ -n "$hc_line" ]; do
+        hc_freqs="$hc_freqs $hc_line"
+      done < "$hc_d/scaling_available_frequencies"
+    fi
+    if read_cap "$hc_d/cpuinfo_max_freq" && [ "$cap_value" -gt 0 ]; then
+      hc_hw=$cap_value
+    else
+      pick_freq 2147483647 "$hc_freqs"
+      hc_hw=$pf_best
+      if [ "$hc_hw" -eq 0 ] && read_cap "$hc_d/scaling_max_freq"; then hc_hw=$cap_value; fi
+    fi
+    if [ "$hc_hw" -le 0 ]; then
       HW_CACHE_LEFT=0
       continue
     fi
     [ "$hc_hw" -gt "$HW_CACHE_MAX" ] && HW_CACHE_MAX="$hc_hw"
-    hc_freqs=$(tr '\n' ' ' 2>/dev/null < "$hc_d/scaling_available_frequencies")
     HW_CACHE_ROWS="$HW_CACHE_ROWS$hc_d|$hc_hw|$hc_freqs
 "
   done
-  HW_CACHE_GPU_MHZ=$(gpu_hw_mhz)
-  HW_CACHE_GPU_FREQS=$(tr '\n' ' ' 2>/dev/null < "$KGSL/gpu_available_frequencies")
+  gpu_probe
+}
+
+apply_checked_cap() {
+  if [ "$2" -le 0 ]; then
+    ai_caps_issue=no_opp
+    return 1
+  fi
+  if ! floor_allows "$1" "$2"; then
+    if read_cap "$1" && [ "$cap_value" = "$2" ]; then
+      :
+    else
+      ai_caps_issue=floor
+      return 1
+    fi
+  elif ! cap_write "$1" "$2"; then
+    ai_caps_issue=unconfirmed
+    return 1
+  fi
+  ai_expected_caps="$ai_expected_caps$1|$2
+"
 }
 
 apply_cpu_policy() {
@@ -114,18 +219,9 @@ apply_cpu_policy() {
     mid) ac_pct="$ap_mid";;
     *) ac_pct="$ap_little";;
   esac
-  ac_cap=$((ac_hw * ac_pct / 100))
-  [ "$ac_ab" -gt 0 ] && [ "$ac_cap" -gt "$ac_ab" ] && ac_cap="$ac_ab"
-  ac_min=""
-  read -r ac_min 2>/dev/null < "$ac_d/scaling_min_freq"
-  is_uint "$ac_min" && [ "$ac_cap" -lt "$ac_min" ] && ac_cap="$ac_min"
-  if [ "$ac_cap" -ge "$ac_hw" ]; then
-    ac_target="$ac_hw"
-  else
-    ac_target=$(pick_freq "$ac_d" "$ac_cap" "$ac_freqs")
-  fi
-  cap_write "$ac_d/scaling_max_freq" "$ac_target"
-  [ "$ac_hw" = "$HW_CACHE_MAX" ] && am_walt="$ac_target"
+  cpu_target "$ac_hw" "$ac_pct" "$ac_ab" "$ac_freqs"
+  apply_checked_cap "$ac_d/scaling_max_freq" "$ct_target" || return 0
+  [ "$ac_hw" = "$HW_CACHE_MAX" ] && am_walt="$ct_target"
 }
 
 apply_pct() {
@@ -140,6 +236,9 @@ apply_pct() {
     hw_cache_load
   fi
   HW_CACHE_LEFT=$((HW_CACHE_LEFT - 1))
+  ai_expected_caps=
+  ai_caps_issue=
+  [ "$HW_CACHE_MAX" -gt 0 ] || ai_caps_issue=unconfirmed
   am_walt=""
   ac_ab=$(cfg_get MAX_CPU_KHZ 0); is_uint "$ac_ab" || ac_ab=0
   while IFS='|' read -r am_d am_hw am_freqs; do
@@ -149,33 +248,21 @@ apply_pct() {
   done <<EOF
 $HW_CACHE_ROWS
 EOF
-  if [ "$(cfg_get GPU_CAP 1)" = "1" ]; then
-    am_gmhz="$HW_CACHE_GPU_MHZ"
-    if is_uint "$am_gmhz" && [ "$am_gmhz" -gt 0 ]; then
-      am_gcap=$((am_gmhz * ap_pgpu / 100))
-      am_gab=$(cfg_get MAX_GPU_MHZ 0); is_uint "$am_gab" || am_gab=0
-      [ "$am_gab" -gt 0 ] && [ "$am_gcap" -gt "$am_gab" ] && am_gcap="$am_gab"
-      if [ "$am_gcap" -ge "$am_gmhz" ]; then
-        am_gt="$am_gmhz"
-      else
-        am_gt=$(gpu_pick "$am_gcap" "$HW_CACHE_GPU_FREQS")
-      fi
-      am_gmp=$(gpu_mhz_path)
-      if [ -n "$am_gmp" ]; then
-        cap_write "$am_gmp" "$am_gt"
-      else
-        am_gap=$(gpu_alt_path)
-        [ -n "$am_gap" ] && cap_write "$am_gap" $((am_gt * 1000000))
-      fi
+  if [ "$(cfg_get GPU_CAP 1)" = 1 ]; then
+    if [ -n "$GPU_PATH" ]; then
+      gpu_pick "$ap_pgpu"
+      apply_checked_cap "$GPU_PATH" "$gp_target"
+    elif [ -n "$gp_held" ]; then
+      ai_caps_issue=unconfirmed
     fi
   else
-    am_gmp=$(gpu_mhz_path); [ -n "$am_gmp" ] && restore_path "$am_gmp"
-    am_gap=$(gpu_alt_path); [ -n "$am_gap" ] && restore_path "$am_gap"
+    am_held=$(gpu_held_path)
+    [ -z "$am_held" ] || restore_path "$am_held"
   fi
-  if [ -f "$WALT_NODE" ] && [ "$(cfg_get WALT_CAP 0)" = "1" ] && gov_is_walt && is_uint "$am_walt"; then
-    cap_write "$WALT_NODE" "$am_walt"
-  else
-    [ -e "$WALT_NODE" ] && restore_path "$WALT_NODE"
+  if [ -f "$WALT_NODE" ] && [ "$(cfg_get WALT_CAP 0)" = 1 ] && gov_is_walt; then
+    is_uint "$am_walt" && cap_write "$WALT_NODE" "$am_walt"
+  elif [ -e "$WALT_NODE" ]; then
+    restore_path "$WALT_NODE"
   fi
 }
 

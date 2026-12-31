@@ -4,7 +4,7 @@ MODDIR=${0%/*}
 [ "$MODDIR" = "$0" ] && MODDIR=.
 BIN="$MODDIR/bin/freqforge"
 [ -x "$BIN" ] || exit 0
-[ -f "$MODDIR/disable" ] && exit 0
+[ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ] || exit 0
 
 mkdir -p "$MODDIR/run" "$MODDIR/state" 2>/dev/null
 
@@ -14,6 +14,7 @@ while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$i" -lt 90 ];
   i=$((i + 1))
 done
 sleep 2
+[ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ] || exit 0
 
 # ---- 安装 / 更新内置 APP（版本变化或未安装时） ----
 APP="$MODDIR/app/FreqForge.apk"

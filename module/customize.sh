@@ -22,7 +22,14 @@ if [ -n "$OLD" ]; then
   # 旧权重加载后会覆盖新策略。只复用同一基础模型的状态，另存上一版用于回退。
   if [ -f "$OLD/state/ai/live.bin" ] || [ -f "$OLD/state/ai/state.txt" ] ||
      [ -f "$OLD/state/ai/profiles.bin" ] || [ -f "$OLD/state/ai/stable.bin" ]; then
-    if cmp -s "$OLD/ai/policy.txt" "$MODPATH/ai/policy.txt"; then
+    _same_model=1
+    cmp -s "$OLD/ai/policy.txt" "$MODPATH/ai/policy.txt" || _same_model=0
+    if [ -f "$OLD/ai/model.bin" ] && [ -f "$MODPATH/ai/model.bin" ]; then
+      cmp -s "$OLD/ai/model.bin" "$MODPATH/ai/model.bin" || _same_model=0
+    elif [ -f "$OLD/ai/model.bin" ] || [ -f "$MODPATH/ai/model.bin" ]; then
+      _same_model=0
+    fi
+    if [ "$_same_model" = 1 ]; then
       _dest="$MODPATH/state/ai"
       ui_print "  沿用 FreqMind 训练进度"
     else

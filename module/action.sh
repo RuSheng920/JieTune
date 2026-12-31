@@ -6,10 +6,11 @@ BIN="$MODDIR/bin/freqforge"
 APP="$MODDIR/app/FreqForge.apk"
 PKG=com.freqforge
 ACT=com.freqforge/.MainActivity
+[ ! -f "$MODDIR/disable" ] && [ ! -f "$MODDIR/remove" ] || exit 0
 
 if [ -x "$BIN" ]; then
-  ALIVE=$("$BIN" status 2>/dev/null | sed -n 's/^alive=//p' | head -n1)
-  if [ "$ALIVE" != "1" ]; then
+  START=$("$BIN" status 2>/dev/null | awk '/^alive=0$/ {idle=1} /^enabled=1$/ {enabled=1} END {print (idle && enabled)}')
+  if [ "$START" = 1 ]; then
     if command -v setsid >/dev/null 2>&1; then
       setsid "$BIN" run </dev/null >/dev/null 2>&1 &
     else

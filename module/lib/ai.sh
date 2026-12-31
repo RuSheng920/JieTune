@@ -1,4 +1,4 @@
-# FreqForge lib/ai.sh — D3QN 小模型接入（freqmindd 一步决策 + 模型卡校验）
+# FreqForge lib/ai.sh — D3QN 模型接入（freqmindd 一步决策 + 模型卡校验）
 
 ai_available() {
   [ "$(cfg_get AI_ENABLED 0)" = "1" ] || return 1
@@ -48,7 +48,41 @@ ai_training_status() {
   thermal_status
 }
 
-unset as_last_app
+unset as_last_app ai_prev_uptime ai_deadline ai_expected_caps ai_caps_issue
+ai_continuous() {
+  ai_sample_break=
+  if [ -n "${ai_deadline:-}" ]; then
+    if [ "$dd_up" -lt "$ai_prev_uptime" ] || [ "$dd_up" -gt "$ai_deadline" ]; then
+      ai_sample_break=interval
+      return 1
+    fi
+  fi
+  if [ -n "$ai_caps_issue" ]; then
+    ai_sample_break=$ai_caps_issue
+    return 1
+  fi
+  [ -z "${ai_expected_caps:-}" ] && return 0
+  while IFS='|' read -r check_node check_goal; do
+    [ -n "$check_node" ] || continue
+    if ! read_cap "$check_node"; then
+      ai_sample_break=unconfirmed
+      return 1
+    fi
+    if [ "$cap_value" != "$check_goal" ]; then
+      case "$check_node" in */scaling_max_freq) check_axis=cpu ;; *) check_axis=gpu ;; esac
+      if [ "$cap_value" -gt 0 ] && [ "$cap_value" -lt "$check_goal" ]; then
+        ai_sample_break=${check_axis}_lower
+      else
+        ai_sample_break=${check_axis}_higher
+      fi
+      return 1
+    fi
+  done <<EOF
+$ai_expected_caps
+EOF
+  return 0
+}
+
 ai_step() {
   AI_CPU=""; AI_GPU=""
   as_train=0
@@ -63,8 +97,14 @@ ai_step() {
         fi ;;
     esac
   fi
+  ai_sample_break=
+  as_reset=0
+  if [ "$reason" = manual ] || [ "${LAST_EFFECTIVE:-}" != ai ] || [ "${LAST_FG:-}" != "$fg" ] ||
+     [ "${as_last_app:-}" != "$as_app" ] || ! ai_continuous; then
+    as_reset=1
+  fi
   as_out=$(
-    unset FREQFORGE_HINTS FREQFORGE_DEBUG
+    unset FREQFORGE_HINTS FREQFORGE_DEBUG FREQFORGE_NEW_SESSION
     thermal_env
     ai_training_config
     if [ "$at_enabled" = 0 ]; then at_temp=off; fi
@@ -73,9 +113,7 @@ ai_step() {
       export FREQFORGE_HINTS=1
       if [ -f "$STATE/debug/enabled" ]; then export FREQFORGE_DEBUG=1; fi
     fi
-    if [ "$reason" = manual ] || [ "${LAST_EFFECTIVE:-}" != ai ] || [ "${LAST_FG:-}" != "$fg" ] || [ "${as_last_app:-}" != "$as_app" ]; then
-      export FREQFORGE_NEW_SESSION=1
-    fi
+    [ "$as_reset" = 0 ] || export FREQFORGE_NEW_SESSION=1
     FREQFORGE_APP="$as_app" FREQFORGE_TRAIN="$as_train" "$AIBIN" step 2>/dev/null
   ) || return 1
   read -r AI_CPU AI_GPU as_hint as_rest <<EOF
@@ -141,6 +179,16 @@ ai_card_sha() {
          if (line != "") { print line; exit }
        }' "$AI_CARD" 2>/dev/null
 }
+ai_card_model_sha() {
+  [ -f "$AI_CARD" ] || return 1
+  awk '/"binary_model"/{f=1}
+       f && /"sha256"/{
+         line=$0
+         sub(/^.*"sha256"[ \t]*:[ \t]*"/, "", line)
+         sub(/".*$/, "", line)
+         if (line != "") { print line; exit }
+       }' "$AI_CARD" 2>/dev/null
+}
 ai_policy_sha() {
   [ -f "$AI_POLICY" ] || return 1
   sha256sum "$AI_POLICY" 2>/dev/null | awk '{print $1}'
@@ -158,7 +206,18 @@ ai_check() {
     return 0
   fi
   if [ "$ac_want" = "$ac_got" ]; then
-    printf 'OK sha256=%s\n' "$ac_got"
+    ac_model_want=$(ai_card_model_sha)
+    if [ -n "$ac_model_want" ]; then
+      [ -f "$AI_MODEL" ] || { printf 'FAIL 模型卡要求 model.bin 但文件缺失\n'; return 1; }
+      ac_model_got=$(sha256sum "$AI_MODEL" 2>/dev/null | awk '{print $1}')
+      [ "$ac_model_want" = "$ac_model_got" ] || {
+        printf 'FAIL model.bin 与模型卡不一致 card=%s file=%s\n' "$ac_model_want" "$ac_model_got"
+        return 1
+      }
+      printf 'OK policy_sha=%s model_sha=%s\n' "$ac_got" "$ac_model_got"
+    else
+      printf 'OK sha256=%s\n' "$ac_got"
+    fi
     return 0
   fi
   printf 'FAIL policy.txt 与模型卡不一致 card=%s file=%s\n' "$ac_want" "$ac_got"
@@ -172,6 +231,7 @@ cmd_ai() {
       ai_training_status
       printf 'ai_binary=%s\n' "$([ -x "$AIBIN" ] && echo yes || echo no)"
       printf 'ai_policy=%s\n' "$([ -f "$AI_POLICY" ] && echo yes || echo no)"
+      printf 'ai_model=%s\n' "$([ -f "$AI_MODEL" ] && echo yes || echo no)"
       printf 'ai_card=%s\n' "$([ -f "$AI_CARD" ] && echo yes || echo no)"
       printf 'ai_shape=%s\n' "$(cfg_get AI_SHAPE_MODE balance)"
       printf 'ai_last=%s\n' "$(cat "$STATE/ai.last" 2>/dev/null | tr -d '\r\n')"

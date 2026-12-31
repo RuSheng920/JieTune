@@ -36,7 +36,7 @@
 
   <!-- Title & subtitle -->
   <text x="62" y="156" font-family="'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" font-size="58" font-weight="800" letter-spacing="-1" fill="#0F172A">JieTune<tspan fill="url(#accentGrad)"> · 洁律</tspan></text>
-  <text x="64" y="200" font-family="'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" font-size="20" font-weight="500" fill="#475569">以 D3QN 小模型为核心的 CPU / GPU 自适应调频模块</text>
+  <text x="64" y="200" font-family="'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" font-size="20" font-weight="500" fill="#475569">以 D3QN 多层模型为核心的 CPU / GPU 自适应调频模块</text>
 
   <rect x="64" y="234" width="127" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.85" stroke="#0F172A" stroke-opacity="0.10"/><circle cx="81" cy="251" r="3.5" fill="#14B8A6"/><text x="93" y="256" font-family="'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#475569">端侧在线学习</text><rect x="203" y="234" width="170" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.85" stroke="#0F172A" stroke-opacity="0.10"/><circle cx="220" cy="251" r="3.5" fill="#14B8A6"/><text x="232" y="256" font-family="'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#475569">百分比与绝对双上限</text><rect x="385" y="234" width="127" height="34" rx="17" fill="#FFFFFF" fill-opacity="0.85" stroke="#0F172A" stroke-opacity="0.10"/><circle cx="402" cy="251" r="3.5" fill="#14B8A6"/><text x="414" y="256" font-family="'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#475569">账本安全恢复</text>
 

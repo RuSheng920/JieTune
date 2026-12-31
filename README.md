@@ -5,7 +5,7 @@
     <img src="docs/assets/banner-light.svg" alt="JieTune · 洁律" width="100%">
   </picture>
 
-  <p><strong>适用于 Magisk / KernelSU 的 CPU 与 GPU 自适应调频模块</strong><br>设备端 <code>freqmindd</code> 基于 FreqMind D3QN 小模型在 ARM64 上实时决策、在线学习并按应用微调</p>
+  <p><strong>适用于 Magisk / KernelSU 的 CPU 与 GPU 自适应调频模块</strong><br>设备端 <code>freqmindd</code> 基于 FreqMind D3QN 多层模型在 ARM64 上实时决策、在线学习并按应用微调</p>
 
   <p>
     <a href="https://github.com/RuSheng920/JieTune/releases/latest"><img src="https://img.shields.io/github/v/release/RuSheng920/JieTune?style=flat-square&color=14b8a6&label=Release" alt="Release"></a>
@@ -108,6 +108,8 @@
 | `context_deferred=1` | 设备系统压力或电池状态触发暂停（本轮暂缓在线更新） |
 | `extra_delay` | 模型建议本轮延长轮询的秒数（需开启提示输出时追加） |
 
+守护进程的 `status` 在当前生效模式为 `ai` 且连续样本被丢弃时，附带可选的 `ai_sample_break`。`interval` 表示相邻采样间隔或开机计时异常，`no_opp` 表示没有可用频点，`floor` 表示最低频率挡住目标，`unconfirmed` 表示上限写入或回读未确认，`cpu_lower`、`cpu_higher`、`gpu_lower`、`gpu_higher` 表示外部上限与上次目标不一致。该键来自守护状态，区别于 `freqforge ai status` 的模型画像输出。
+
 > 应用记录仅保存在本机 `state/ai/profiles.bin`；执行 `freqforge ai reset` 会同时清空在线权重、回放池和应用记录。
 
 ## ⚙ 核心机制
@@ -145,7 +147,7 @@ module/
 │   ├── ai.sh            # freqmindd 接入、模型卡校验、freqforge ai 子命令
 │   ├── daemon.sh        # 守护主循环、游戏/息屏/前台应用决策与执行
 │   └── commands.sh      # status / usage 等 CLI 文本输出
-├── ai/                  # 发布时注入 policy.txt 与 model.json
+├── ai/                  # 发布时注入 policy.txt、model.bin 与 model.json
 ├── app/                 # 发布时注入 FreqForge.apk（新版）与 FreqForge-legacy.apk（兼容版）
 ├── config.conf          # 默认运行配置
 ├── modes.conf           # 模式百分比表
@@ -178,7 +180,7 @@ module/
 | `AI_SHAPE_MODE` | `balance` | 模型输出 CPU 百分比折算簇形状的基准模式 |
 | `AI_COLD_FALLBACK` | `balance` | 模型二进制或策略不可用时的冷回退模式 |
 | `GPU_CAP` / `WALT_CAP` | `1` / `0` | 是否控制 GPU 上限 / 是否写 WALT `high_perf` cap（仅 `governor=walt`） |
-| `FIGHT_EXTERNAL` | `1` | 被外部改写时是否压回（`1` 压回，`0` 让位） |
+| `FIGHT_EXTERNAL` | `1` | 外部把已接管的上限抬到目标以上时，`1` 重新压回，`0` 让位。两种设置都保留外部更低的上限 |
 | `MAX_CPU_KHZ` / `MAX_GPU_MHZ` | `0` / `0` | 全局 CPU kHz / GPU MHz 绝对上限（`0` = 不限） |
 | `LOG_SCOPE` / `LOG_MAX_KB` | `standard` / `256` | 日志详细度（`warnings` / `standard` / `detail`）与轮转阈值 |
 
@@ -189,6 +191,10 @@ module/
 模块入口为 `/data/adb/modules/freqforge/bin/freqforge`。AI 和全局自定义温控均使用内置的 `freqmindd`。
 
 温度使用整数摄氏度，芯片取 CPU、SoC 和 GPU 中最高的有效读数。设置在下一轮生效，开关关闭时保留阈值。固定模式只检测温度并收紧原上限，不启动学习。禁用调度、开机宽限、息屏保持和未接管的 GPU 沿用原行为。模块不修改系统温控服务。
+
+支持 AaTempSpoof 的运行时会自动读取 `/dev/aatempspoof/real_batt_temp`。该文件按 0.1°C 计，读数无效、不可读或超过 180 秒未更新时回退至系统电池温度。电池保护、训练保护、调试记录和 App 使用相同的选源规则。芯片温区独立采样，排除 `cpu-hw-trip-*` 等阈值节点。
+
+CPU 按频表向下选档，缺少可用频点或下限挡住目标时跳过写入。GPU 在 KGSL 和支持 Hz 上限的 GPU/Mali devfreq 节点中选择一条路径，持有期间不切换写入节点。可用 `status` 查看 CPU 行末的当前上限（kHz）和独立的 `gpu_max_mhz` 字段。当前上限与目标可能不同。管理器创建 `disable` 或 `remove` 标志后，守护在下一轮恢复仍由本模块持有的节点并退出。
 
 120°C 是输入上限。要提高软限频温度，请先提高硬降档温度。AI 模式仍会在最迟 80°C 软限频、92°C 硬降档。过高的阈值会延迟模块干预，尤其不要把输入上限当作电池的安全工作温度。
 
@@ -236,7 +242,7 @@ $MOD restore                         # 立即按账本安全恢复节点
 
 | 仓库 | 发布物 | 在模块中的角色 |
 | --- | --- | --- |
-| [FreqMind](https://github.com/RuSheng920/FreqMind) | `FreqMind.zip`（含设备程序 `freqmindd`、策略 `policy.txt` 与模型卡 `model.json`） | AI 决策与在线学习内核 |
+| [FreqMind](https://github.com/RuSheng920/FreqMind) | `FreqMind.zip`（含设备程序 `freqmindd`、策略 `policy.txt`、FP32 模型 `model.bin` 与模型卡 `model.json`） | AI 决策与在线学习内核 |
 | [JieTune-App](https://github.com/RuSheng920/JieTune-App) | `JieTune.apk`、`JieTune-legacy.apk` | 注入模块 `app/` 目录的两版管理端 |
 | **JieTune**（本仓库） | 完整模块 `JieTune_v*.zip`、`update.json`、`versions.json` 和更新说明 | 最终交付给用户的刷机包 |
 | **JieTune**（本仓库） | Log 采集版 `JieTune_v*-log.zip` | 同一正式 Release 内的数据采集包，默认开启采集 |
@@ -269,7 +275,7 @@ $MOD restore                         # 立即按账本安全恢复节点
 本仓库自身的 Shell 脚本（`module/`、`tests/`）、WebUI 模板（`module/webroot/`）、打包脚本 `release.py` 与文档采用 **[GNU General Public License v3.0（GPL-3.0）](LICENSE)** 授权。
 
 - 你可以自由使用、修改和再分发上述 GPL-3.0 模块脚本，也可以用于商业用途；但对外分发修改版时必须继续以 **GPL-3.0** 开源、提供对应完整源码，并保留原有版权与许可证声明。
-- **官方 Release 包内注入的模型与 App 不随 GPL-3.0 重新授权**：打包时注入的模型组件（`ai/policy.txt`、`ai/model.json`、`bin/freqmindd`，来自 [FreqMind](https://github.com/RuSheng920/FreqMind)）和内置 APK（`app/FreqForge.apk`、`app/FreqForge-legacy.apk`，来自 [JieTune-App](https://github.com/RuSheng920/JieTune-App)）是独立作品，各自适用 **[PolyForm Strict License 1.0.0](https://github.com/RuSheng920/FreqMind/blob/main/LICENSE)**（源码可见、非开源协议）。它们与模块脚本属于单纯聚合（aggregate）：你可以**原样转发作者构建的官方未修改 `JieTune_v*.zip` / `*-log.zip`**（该原样随附权限已由对应组件 LICENSE 明确授予），但**未经作者书面许可，不得抽取、修改模型或 APK，也不得将其放入二改模块包中再次发布**。
+- **官方 Release 包内注入的模型与 App 不随 GPL-3.0 重新授权**：打包时注入的模型组件（`ai/policy.txt`、`ai/model.bin`、`ai/model.json`、`bin/freqmindd`，来自 [FreqMind](https://github.com/RuSheng920/FreqMind)）和内置 APK（`app/FreqForge.apk`、`app/FreqForge-legacy.apk`，来自 [JieTune-App](https://github.com/RuSheng920/JieTune-App)）是独立作品，各自适用 **[PolyForm Strict License 1.0.0](https://github.com/RuSheng920/FreqMind/blob/main/LICENSE)**（源码可见、非开源协议）。它们与模块脚本属于单纯聚合（aggregate）：你可以**原样转发作者构建的官方未修改 `JieTune_v*.zip` / `*-log.zip`**（该原样随附权限已由对应组件 LICENSE 明确授予），但**未经作者书面许可，不得抽取、修改模型或 APK，也不得将其放入二改模块包中再次发布**。
 - 本仓库源码本身不包含模型权重和 APK；直接从源码使用/二改 GPL-3.0 脚本部分完全遵循 GPL-3.0 即可。
 
 > 本段中文说明仅供参考：GPL-3.0 部分以 [LICENSE](LICENSE) 英文原文为准；模型与 App 部分以其各自仓库 `LICENSE` 英文文本为准。
