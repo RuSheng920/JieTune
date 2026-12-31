@@ -14,6 +14,8 @@ write_status() {
     printf 'reason=%s\n' "$reason"
     printf 'ai_game_paused=%s\n' "$ai_game_paused"
     printf 'ai_game_until=%s\n' "$ai_game_until"
+    printf 'thermal_level=%s\n' "${th_level:-off}"
+    printf 'thermal_cooldown=%s\n' "${th_counters#*:}"
     printf 'fg=%s\n' "$fg"
     printf 'screen=%s\n' "$screen"
     printf 'governor=%s\n' "$(main_governor)"
@@ -83,6 +85,7 @@ daemon_decide() {
 
 # 把 effective 落到节点；ai 模式在这里取模型一步，失败则冷回退
 daemon_apply() {
+  th_level=off
   if [ "$effective" = hold ] || [ "$effective" = boot ]; then
     restore_all
   elif [ "$effective" = ai ]; then
@@ -96,9 +99,11 @@ daemon_apply() {
       da_fb=$(cfg_get AI_COLD_FALLBACK balance); mode_exists "$da_fb" || da_fb=balance
       [ "$da_fb" = ai ] && da_fb=balance
       effective="$da_fb"; reason="ai_fallback"
+      thermal_fixed
       apply_mode "$da_fb"
     fi
   else
+    thermal_fixed
     apply_mode "$effective"
   fi
 }

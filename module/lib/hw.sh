@@ -186,5 +186,10 @@ apply_mode() {
     return
   fi
   mode_lookup "$am_mode"
+  thermal_cap "$mr_prime" "${th_level:-off}" cpu; mr_prime=$th_pct
+  thermal_cap "$mr_big" "${th_level:-off}" cpu; mr_big=$th_pct
+  thermal_cap "$mr_mid" "${th_level:-off}" cpu; mr_mid=$th_pct
+  thermal_cap "$mr_little" "${th_level:-off}" cpu; mr_little=$th_pct
+  thermal_cap "$mr_gpu" "${th_level:-off}" gpu; mr_gpu=$th_pct
   apply_pct "$mr_prime" "$mr_big" "$mr_mid" "$mr_little" "$mr_gpu"
 }

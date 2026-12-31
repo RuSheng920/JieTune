@@ -169,6 +169,12 @@ module/
 | `AI_ENABLED` | `1` | 允许 `ai` 模式（`0` 时即使选 `ai` 也回退） |
 | `AI_TRAIN` | `1` | 在线学习总开关（`0` = 只推理，保留已训练权重） |
 | `AI_PAUSE_ON_GAME` | `0` | 白名单游戏期间自动暂停训练（不改变 `AI_TRAIN`） |
+| `THERMAL_CUSTOM` | `0` | 开启后全局温控墙覆盖 AI、固定预设、游戏、应用策略和息屏受管模式。关闭后 AI 沿用模型保护，固定模式按原预设运行 |
+| `THERMAL_SOFT_C` | `80` | 芯片软限频，40–120°C。CPU 上限 75%，GPU 上限 70% |
+| `THERMAL_HARD_C` | `92` | 芯片硬降档，41–120°C，须高于软限频温度。两者同为 120°C 时硬降档优先。CPU 和 GPU 上限降至 30%，连续 3 次触发后冷却 10 步 |
+| `THERMAL_BATTERY_C` | `42` | 电池软限频与训练暂停，30–120°C。调高会延迟保护，建议保留默认值 |
+| `THERMAL_ASSIST_C` | `75` | AI 负载反馈与随机探索截止温度，35–120°C，实际取此值与 AI 软限频温度的较低值 |
+| `AI_TRAIN_THERMAL` / `AI_TRAIN_TEMP_C` | `1` / `80` | 独立的芯片温度训练暂停开关与温控墙，40–120°C。关闭仍保留调频、电池、遥测和压力保护 |
 | `AI_SHAPE_MODE` | `balance` | 模型输出 CPU 百分比折算簇形状的基准模式 |
 | `AI_COLD_FALLBACK` | `balance` | 模型二进制或策略不可用时的冷回退模式 |
 | `GPU_CAP` / `WALT_CAP` | `1` / `0` | 是否控制 GPU 上限 / 是否写 WALT `high_perf` cap（仅 `governor=walt`） |
@@ -180,7 +186,13 @@ module/
 
 ## ⌨ 命令行 CLI
 
-模块路径：`/data/adb/modules/freqforge/bin/freqforge`（纯 POSIX/mksh，无外部二进制依赖；`ai` 模式调用内置 `freqmindd`）。
+模块入口为 `/data/adb/modules/freqforge/bin/freqforge`。AI 和全局自定义温控均使用内置的 `freqmindd`。
+
+温度使用整数摄氏度，芯片取 CPU、SoC 和 GPU 中最高的有效读数。设置在下一轮生效，开关关闭时保留阈值。固定模式只检测温度并收紧原上限，不启动学习。禁用调度、开机宽限、息屏保持和未接管的 GPU 沿用原行为。模块不修改系统温控服务。
+
+120°C 是输入上限。要提高软限频温度，请先提高硬降档温度。AI 模式仍会在最迟 80°C 软限频、92°C 硬降档。过高的阈值会延迟模块干预，尤其不要把输入上限当作电池的安全工作温度。
+
+用 `freqforge set THERMAL_SOFT_C 70`、`freqforge set THERMAL_HARD_C 85` 设定阈值，再用 `freqforge set THERMAL_CUSTOM 1` 启用。用 `freqforge set AI_TRAIN_THERMAL 0` 可单独关闭芯片高温暂停训练。`status` 和 `ai status` 返回小写配置键及运行时能力标记 `thermal_supported=1`。守护进程的 `status` 还返回 `thermal_level`（off、normal、soft、battery、hard、unknown）和剩余冷却步数 `thermal_cooldown`。若缺少能力标记，请更新配套模块和运行时。
 
 ```sh
 MOD=/data/adb/modules/freqforge/bin/freqforge

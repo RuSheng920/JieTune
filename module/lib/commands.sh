@@ -86,12 +86,22 @@ cmd_set_mode() {
   echo OK
 }
 cmd_set() {
-  if [ "$1" = LOG_SCOPE ]; then
-    case "$2" in warnings|standard|detail) ;; *) err "未知日志范围" ;; esac
-  fi
+  case "$1" in
+    LOG_SCOPE) case "$2" in warnings|standard|detail) ;; *) err "未知日志范围" ;; esac ;;
+    AI_TRAIN_THERMAL|AI_TRAIN_TEMP_C|THERMAL_*)
+      thermal_valid "$1" "$2" || err "无效温控设置，请用 help 查看取值范围" ;;
+  esac
   [ -n "$1" ] || err "用法: freqforge set <键> <值>"
   case "$1" in *[!A-Za-z0-9_]*) err "键名非法" ;; esac
-  cfg_lock; set_conf_raw "$1" "${2:-}"; cfg_unlock
+  cfg_lock
+  case "$1" in
+    THERMAL_SOFT_C|THERMAL_HARD_C)
+      cfg_cache_load
+      thermal_load
+      if [ "$1" = THERMAL_SOFT_C ]; then th_soft=$2; else th_hard=$2; fi
+      if ! thermal_ordered "$th_soft" "$th_hard"; then cfg_unlock; err "软限频温度须低于硬降档温度，两者均为 120°C 时除外"; fi ;;
+  esac
+  set_conf_raw "$1" "${2:-}"; cfg_unlock
   echo OK
 }
 
@@ -104,12 +114,15 @@ cmd_status() {
   st_mode=$(cfg_get MODE_CURRENT balance); mode_exists "$st_mode" || st_mode=balance
   st_eff=""; st_reason=""; st_fg=""; st_screen=""
   st_game_paused=0
+  st_level=off; st_cooldown=0
   if [ "$st_alive" = 1 ] && [ -f "$RUN/status" ]; then
     while IFS='=' read -r sk sv; do
       case "$sk" in
         effective) st_eff="$sv" ;;
         reason) st_reason="$sv" ;;
         ai_game_paused) st_game_paused="$sv" ;;
+        thermal_level) st_level="$sv" ;;
+        thermal_cooldown) st_cooldown=${sv:-0} ;;
         fg) st_fg="$sv" ;;
         screen) st_screen="$sv" ;;
       esac
@@ -131,9 +144,9 @@ cmd_status() {
   printf 'governor=%s\n' "$(main_governor)"
   printf 'battery=%s\n' "$st_bat"
   printf 'ai_enabled=%s\n' "$(cfg_get AI_ENABLED 0)"
-  printf 'ai_train=%s\n' "$(cfg_get AI_TRAIN 1)"
-  printf 'ai_pause_on_game=%s\n' "$(cfg_get AI_PAUSE_ON_GAME 0)"
+  ai_training_status
   printf 'ai_game_paused=%s\n' "$st_game_paused"
+  printf 'thermal_level=%s\nthermal_cooldown=%s\n' "$st_level" "$st_cooldown"
   printf 'version=%s\n' "$VERSION"
   printf 'log_scope=%s\n' "$(cfg_get LOG_SCOPE standard)"
   debug_status
@@ -167,6 +180,7 @@ EOF
       esac
       if [ "$st_eff" != ai ]; then
         st_pct=$(mode_row_pct "$st_eff" "$st_col")
+        thermal_cap "$st_pct" "$st_level" cpu; st_pct=$th_pct
       fi
       is_uint "$st_pct" || st_pct=100
       st_cap=$((st_hw * st_pct / 100))
@@ -188,6 +202,7 @@ EOF
       st_gpct="$st_ai_gpu"; is_uint "$st_gpct" || st_gpct=100
     else
       st_gpct=$(mode_row_pct "$st_eff" 6); is_uint "$st_gpct" || st_gpct=100
+      thermal_cap "$st_gpct" "$st_level" gpu; st_gpct=$th_pct
     fi
     if [ "$st_eff" = off ] || [ "$st_eff" = hold ] || [ "$st_eff" = boot ]; then st_gpct=100; st_gt="$st_gh"; else
       st_gcap=$((st_gh * st_gpct / 100))
@@ -223,6 +238,13 @@ JieTune · 洁律 v1.0
   debug tail [n] | clear      查看最近的调度记录或清空记录
   set <键> <值>               修改 config.conf
   set AI_PAUSE_ON_GAME 1|0    白名单游戏期间自动暂停训练（默认关闭）
+  set AI_TRAIN_THERMAL 1|0    训练温控（默认开启，关闭仍保留调频和电池保护）
+  set AI_TRAIN_TEMP_C 40..120  训练温控墙（整数 °C，默认 80）
+  set THERMAL_CUSTOM 1|0      全局自定义温控（默认关闭，AI 原有安全层始终生效）
+  set THERMAL_SOFT_C 40..120   CPU/GPU 软限频（默认 80°C，须低于硬降档温度，均为 120 时除外）
+  set THERMAL_HARD_C 41..120   CPU/GPU 硬降档（默认 92°C，AI 模型保护优先）
+  set THERMAL_BATTERY_C 30..120 电池软限频与暂停训练（默认 42°C，调高会延迟保护）
+  set THERMAL_ASSIST_C 35..120 AI 负载反馈与探索截止（默认 75°C，不超过实际软限频温度）
   restore                     立即按账本恢复节点
   ai <status|info|check|on|off|reset|step>
                               D3QN 小模型：状态 / 模型卡 / 校验 / 开关 / 重置 / 取一步动作

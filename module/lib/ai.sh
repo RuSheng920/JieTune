@@ -32,6 +32,22 @@ ai_game_guard() {
   if [ "$now" -lt "$ai_game_until" ]; then ai_game_paused=1; fi
 }
 
+# 旧配置缺键或手工填写无效时，沿用默认保护。仅开关显式为 0 时传 off。
+ai_training_config() {
+  at_enabled=$(cfg_get AI_TRAIN_THERMAL 1)
+  [ "$at_enabled" = 0 ] || at_enabled=1
+  at_temp=$(cfg_get AI_TRAIN_TEMP_C 80)
+  thermal_valid AI_TRAIN_TEMP_C "$at_temp" || at_temp=80
+}
+
+ai_training_status() {
+  ai_training_config
+  printf 'ai_train=%s\n' "$(cfg_get AI_TRAIN 1)"
+  printf 'ai_pause_on_game=%s\n' "$(cfg_get AI_PAUSE_ON_GAME 0)"
+  printf 'ai_train_thermal=%s\nai_train_temp_c=%s\n' "$at_enabled" "$at_temp"
+  thermal_status
+}
+
 unset as_last_app
 ai_step() {
   AI_CPU=""; AI_GPU=""
@@ -49,6 +65,10 @@ ai_step() {
   fi
   as_out=$(
     unset FREQFORGE_HINTS FREQFORGE_DEBUG
+    thermal_env
+    ai_training_config
+    if [ "$at_enabled" = 0 ]; then at_temp=off; fi
+    export FREQFORGE_TRAIN_TEMP_C="$at_temp"
     if [ "${1:-}" = daemon ]; then
       export FREQFORGE_HINTS=1
       if [ -f "$STATE/debug/enabled" ]; then export FREQFORGE_DEBUG=1; fi
@@ -64,6 +84,10 @@ EOF
   is_uint "$AI_CPU" && is_uint "$AI_GPU" || return 1
   [ "$AI_CPU" -ge 1 ] && [ "$AI_CPU" -le 100 ] || return 1
   [ "$AI_GPU" -ge 1 ] && [ "$AI_GPU" -le 100 ] || return 1
+  if [ "${1:-}" = daemon ]; then
+    th_level=off
+    if ! thermal_result "${as_rest%% *}"; then th_counters=; fi
+  fi
   as_last_app=$as_app
   [ -d "$STATE" ] || mkdir -p "$STATE" 2>/dev/null
   printf '%s %s\n' "$AI_CPU" "$AI_GPU" > "$STATE/ai.last" 2>/dev/null
@@ -145,8 +169,7 @@ cmd_ai() {
   case "${1:-status}" in
     status)
       printf 'ai_enabled=%s\n' "$(cfg_get AI_ENABLED 0)"
-      printf 'ai_train=%s\n' "$(cfg_get AI_TRAIN 1)"
-      printf 'ai_pause_on_game=%s\n' "$(cfg_get AI_PAUSE_ON_GAME 0)"
+      ai_training_status
       printf 'ai_binary=%s\n' "$([ -x "$AIBIN" ] && echo yes || echo no)"
       printf 'ai_policy=%s\n' "$([ -f "$AI_POLICY" ] && echo yes || echo no)"
       printf 'ai_card=%s\n' "$([ -f "$AI_CARD" ] && echo yes || echo no)"

@@ -12,6 +12,7 @@ mkdir -p "$STATE" "$RUN"
 cp -R bin lib config.conf "$MODDIR/"
 . "$MODDIR/lib/common.sh"
 . "$MODDIR/lib/debug.sh"
+. "$MODDIR/lib/thermal.sh"
 . "$MODDIR/lib/ai.sh"
 trace=$STATE/debug/trace.log
 debug_cli() { sh "$MODDIR/bin/freqforge" debug "$@"; }

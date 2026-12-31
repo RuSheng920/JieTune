@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # 用临时配置、模拟的前台和时钟跑实际守护决策，避免接触调频节点。
 cd "$(dirname "$0")/../module" || exit 1
-for lib in common debug ai daemon commands; do . "./lib/$lib.sh" || exit 1; done
+for lib in common debug thermal ai daemon commands; do . "./lib/$lib.sh" || exit 1; done
 MODDIR=$(mktemp -d) || exit 1
 trap 'rm -f "$CONF" "$GAMES" "$POLICIES" "$STATE/ai.last" "$STATE/game_until" "$RUN/status" "$RUN/train"; rmdir "$MODDIR"' EXIT
 RUN=$MODDIR; STATE=$MODDIR
@@ -26,6 +26,7 @@ ai_available() { return 0; }
 AIBIN=mock_ai
 mock_ai() {
   [ "$1" = step ] || return 0
+  [ "$FREQFORGE_TRAIN_TEMP_C" = "${expected_temp:-80}" ] || return 1
   printf '%s/%s/%s' "$FREQFORGE_TRAIN" "${FREQFORGE_NEW_SESSION:-0}" "${FREQFORGE_APP-unset}" > "$RUN/train"
   if [ "$reason" = manual ]; then
     [ -z "${FREQFORGE_HINTS+x}" ] || return 1
@@ -95,6 +96,37 @@ tick() {
   LAST_FG=$fg
 }
 check "$(cfg_get AI_PAUSE_ON_GAME missing)" 0
+(
+  clock=training-temperature
+  CONF="$MODDIR/thermal.conf"; CFGLOCK="$MODDIR/cfg.lock"
+  trap 'rm -f "$CONF"' EXIT
+  unset CFG_CACHE_TEXT
+  reason=global; screen=on; fg=com.example.other; ai_game_paused=0
+  ai_step daemon || exit 1
+  check "$(cmd_status | grep '^ai_train_thermal=')" ai_train_thermal=1
+  check "$(cmd_ai status | grep '^ai_train_temp_c=')" ai_train_temp_c=80
+  for expected_temp in 40 92 100 119 120 73; do
+    check "$(cmd_set AI_TRAIN_TEMP_C "$expected_temp")" OK
+    ai_step daemon || exit 1
+  done
+  for bad in '' off 39 121 075 68.5 70x; do
+    (cmd_set AI_TRAIN_TEMP_C "$bad") 2>/dev/null && exit 1
+  done
+  (cmd_set AI_TRAIN_THERMAL 2) 2>/dev/null && exit 1
+  check "$(cmd_set AI_TRAIN_THERMAL 0)" OK
+  expected_temp=off
+  ai_step daemon || exit 1
+  check "$(cmd_ai step)" '70 90'
+  check "$(cmd_status | grep '^ai_train_thermal=')" ai_train_thermal=0
+  check "$(cmd_ai status | grep '^ai_train_temp_c=')" ai_train_temp_c=73
+  check "$(cmd_set AI_TRAIN_THERMAL 1)" OK
+  expected_temp=73
+  ai_step daemon || exit 1
+  set_conf_raw AI_TRAIN_TEMP_C off
+  set_conf_raw AI_TRAIN_THERMAL invalid
+  expected_temp=80
+  ai_step daemon || exit 1
+) || exit 1
 set_conf_raw BOOT_GRACE 0
 set_conf_raw GAME_MODE ai
 LAST_EFFECTIVE=ai
@@ -158,6 +190,54 @@ bad'; do
   mock_hint=1
   check "$(cmd_ai step)" '70 90'
   check "$(cat "$RUN/train")" '1/1/'
+) || exit 1
+(
+  . ./lib/hw.sh || exit 1
+  apply_pct() { applied="$*"; }
+  CONF="$MODDIR/walls.conf"; CFGLOCK="$MODDIR/cfg.lock"
+  trap 'rm -f "$CONF"' EXIT
+  unset CFG_CACHE_TEXT
+  for key in THERMAL_HARD_C THERMAL_SOFT_C THERMAL_BATTERY_C THERMAL_ASSIST_C; do
+    check "$(cmd_set "$key" 120)" OK
+    (cmd_set "$key" 121) 2>/dev/null && exit 1
+  done
+  check "$(cmd_status | grep -c '^thermal_.*_c=120$')" 4
+  for pair in THERMAL_CUSTOM=1 THERMAL_SOFT_C=65 THERMAL_HARD_C=76 THERMAL_BATTERY_C=38 THERMAL_ASSIST_C=55; do
+    check "$(cmd_set "${pair%=*}" "${pair#*=}")" OK
+  done
+  for pair in THERMAL_SOFT_C=76 THERMAL_HARD_C=65 THERMAL_CUSTOM=2 THERMAL_ASSIST_C=34 THERMAL_BATTERY_C=29 THERMAL_HARD_C=40; do
+    (cmd_set "${pair%=*}" "${pair#*=}") 2>/dev/null && exit 1
+  done
+  cfg_cache_load
+  check "$(cmd_status | grep '^thermal_soft_c=')" thermal_soft_c=65
+  check "$(cmd_ai status | grep '^thermal_hard_c=')" thermal_hard_c=76
+  AIBIN=mock_walls
+  mock_walls() {
+    [ "$FREQFORGE_SOFT_C/$FREQFORGE_HARD_C/$FREQFORGE_BATTERY_C/$FREQFORGE_ASSIST_C" = 65/76/38/55 ] || return 1
+    [ "$FREQFORGE_THERMAL_STATE" = "$expected_counters" ] || return 1
+    if [ "$1" = step ]; then echo "30 30 0 $wall"; else echo "$wall"; fi
+  }
+  effective=turbo; wall=soft:0:0; expected_counters=
+  daemon_apply
+  check "$applied" '75 75 75 75 70'
+  write_status
+  check "$(cmd_status | grep '^thermal_level=')" thermal_level=soft
+  effective=eco; wall=battery:0:0; expected_counters=0:0
+  daemon_apply
+  check "$applied" '45 40 35 30 35'
+  effective=max; wall=hard:2:0
+  daemon_apply
+  check "$applied" '30 30 30 30 30'
+  effective=ai; wall=hard:0:9; expected_counters=2:0
+  daemon_apply
+  check "$th_counters" '0:9'
+  effective=turbo; wall=hard:0:8; expected_counters=0:9
+  daemon_apply
+  check "$applied" '30 30 30 30 30'
+  set_conf_raw THERMAL_CUSTOM 0
+  daemon_apply
+  check "$applied" '90 85 80 75 90'
+  check "$th_counters" ''
 ) || exit 1
 (
   . ./lib/hw.sh || exit 1

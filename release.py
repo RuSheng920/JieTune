@@ -15,8 +15,8 @@ OWNER = "RuSheng920"
 REPO = OWNER + "/JieTune"
 APP = OWNER + "/JieTune-App"
 MODEL = OWNER + "/FreqMind"
-MIN_APP = "v1.1"
-MIN_MODEL = "v1.1"
+MIN_APP = "v1.3"
+MIN_MODEL = "v1.5"
 OUT = ROOT / "dist"
 OUT.mkdir(exist_ok=True)
 

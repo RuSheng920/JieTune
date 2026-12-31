@@ -7,7 +7,8 @@
 #   ai.sh       D3QN 模型接入与模型卡校验
 #   daemon.sh   守护主循环与启停
 #   commands.sh CLI 命令与状态输出
-# 纯 POSIX sh，无外部二进制依赖（ai 模式调用 bin/freqmindd）。
+#   thermal.sh  全局温控配置与固定模式限频
+# 纯 POSIX sh，AI 和自定义温控调用 bin/freqmindd。
 
 VERSION="1.0"
 SELF="$0"
@@ -39,7 +40,7 @@ LOG_LINES=0
 BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
 [ -n "$BOOT_ID" ] || BOOT_ID=unknown
 
-for _lib in common debug ledger hw ai daemon commands; do
+for _lib in common debug ledger hw thermal ai daemon commands; do
   if [ ! -f "$LIBDIR/$_lib.sh" ]; then
     printf 'ERR: 缺少模块文件 %s\n' "$LIBDIR/$_lib.sh" >&2
     exit 1
