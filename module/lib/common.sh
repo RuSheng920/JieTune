@@ -130,14 +130,33 @@ screen_is_on() {
   fi
   return 0
 }
+fg_from_dump() {
+  # 使用扩展正则的 +，兼容 Android 自带的 sed。
+  sed -nE '
+    s~^[[:space:]]*(m?[Tt]opResumedActivity|m?ResumedActivity|mCurrentFocus|mFocusedApp)[[:space:]]*[:=][[:space:]]*~\1 ~
+    t focus
+    d
+    :focus
+    s~^([^ ]+) (.*[[:space:]{])?([A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+)/[^/[:space:]{}]+([[:space:]}].*)?$~\1 \3~p
+  ' | (
+    fg_fallback=
+    while IFS=' ' read -r fg_key fg_candidate; do
+      [ "${#fg_candidate}" -le 255 ] || continue
+      case "$fg_key" in
+        *[Tt]opResumedActivity|mCurrentFocus) printf '%s' "$fg_candidate"; exit 0 ;;
+      esac
+      [ -n "$fg_fallback" ] || fg_fallback=$fg_candidate
+    done
+    [ -n "$fg_fallback" ] || exit 1
+    printf '%s' "$fg_fallback"
+  )
+}
+
 fg_package() {
-  for fg_cmd in "dumpsys activity activities" "dumpsys window"; do
-    fg_out=$(timeout 2 $fg_cmd 2>/dev/null | grep -E 'topResumedActivity|ResumedActivity|mCurrentFocus|mFocusedApp' | head -n 4)
-    [ -n "$fg_out" ] || continue
-    fg_p=$(printf '%s\n' "$fg_out" | sed -n 's/.*[^A-Za-z0-9_.]\([A-Za-z][A-Za-z0-9_]*\(\.[A-Za-z0-9_]*\)\+\)\/[^ 	}].*/\1/p' | head -n1)
-    if [ -n "$fg_p" ]; then printf '%s' "$fg_p"; return 0; fi
-  done
-  return 1
+  fg_p=$(dumpsys -t 2 activity activities 2>/dev/null | fg_from_dump) ||
+    fg_p=$(dumpsys -t 2 window displays 2>/dev/null | fg_from_dump) ||
+    fg_p=$(dumpsys -t 2 window 2>/dev/null | fg_from_dump) || return 1
+  printf '%s' "$fg_p"
 }
 
 policy_for() {
